@@ -737,6 +737,7 @@ impl App {
         terminal_width: u16,
     ) {
         let before = self.folder_navigation();
+        let cursor = self.diff_cursor_row();
         self.handle_input(key, page, diff_lines, terminal_width);
         if before.is_some() && before != self.folder_navigation() {
             self.folder_restore = None;
@@ -747,7 +748,7 @@ impl App {
         }
         self.review.view.diff_focused = self.focus == Focus::Diff;
         self.review.view.comments_focused = self.focus == Focus::Comments;
-        self.keep_diff_selection_visible(page, diff_lines);
+        self.follow_diff_selection(page, diff_lines, cursor);
         if !self.file_headings.is_empty() {
             self.remember_folder_top();
         }
@@ -765,11 +766,15 @@ impl App {
     }
 
     pub fn keep_diff_selection_visible(&mut self, page: usize, diff_lines: usize) {
+        self.follow_diff_selection(page, diff_lines, None);
+    }
+
+    fn follow_diff_selection(&mut self, page: usize, diff_lines: usize, cursor: Option<usize>) {
         match self.focus {
             Focus::Diff if !self.rendering => match self.diff_scroll_mode {
                 DiffScrollMode::FollowCursor => {
                     self.ensure_diff_cursor(page);
-                    self.keep_line_selection_visible(page, diff_lines);
+                    self.keep_line_selection_visible(page, diff_lines, cursor);
                 }
                 DiffScrollMode::FollowEnd => {
                     let last = diff_lines.saturating_sub(1);

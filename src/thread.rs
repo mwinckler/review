@@ -145,7 +145,7 @@ impl App {
 
     pub fn keep_thread_visible(&mut self, page: usize, lines: usize) {
         if self.comment_editor_active() {
-            self.keep_line_selection_visible(page, lines);
+            self.keep_line_selection_visible(page, lines, None);
             return;
         }
         if self.focus == Focus::Comments

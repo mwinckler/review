@@ -62,9 +62,10 @@ fn diff_focus_highlights_one_line_and_navigation_moves_the_comment_target() {
     assert_eq!(target.side, DiffSide::New);
     assert_eq!(app.editor_location().unwrap().new_line, Some(3));
 
+    let diff = ui::panes(ratatui::layout::Rect::new(0, 0, 100, 24), &app).diff;
+    app.keep_diff_selection_visible(diff.height.saturating_sub(2) as usize, text.lines.len());
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     terminal.draw(|frame| ui::draw(frame, &app, &text)).unwrap();
-    let diff = ui::panes(ratatui::layout::Rect::new(0, 0, 100, 24), &app).diff;
     for source in &app.source_lines {
         let cell = &terminal.backend().buffer()[(diff.x + 1, diff.y + 1 + source.row as u16)];
         assert_eq!(

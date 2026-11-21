@@ -701,7 +701,12 @@ impl App {
         self.focus = Focus::Diff;
     }
 
-    pub fn keep_line_selection_visible(&mut self, page: usize, lines: usize) {
+    pub(crate) fn keep_line_selection_visible(
+        &mut self,
+        page: usize,
+        lines: usize,
+        previous_row: Option<usize>,
+    ) {
         if let Some(selection) = &mut self.line_selection
             && !self.rendering
             && selection.row.is_some_and(|row| row >= lines)
@@ -712,13 +717,18 @@ impl App {
             if let Some(selection) = &mut self.line_selection {
                 selection.row = Some(row);
             }
+            let page = page.max(1);
+            let margin = 7.min((page - 1) / 2);
+            let previous_row = previous_row.unwrap_or(row);
+            let above = if row < previous_row { margin } else { 0 };
+            let below = if row > previous_row { margin } else { 0 };
+            let min_top = row.saturating_sub(page - 1 - below);
+            let max_top = row.saturating_sub(above);
             let position = self.position();
-            if row < position.vertical {
-                position.vertical = row;
-            } else if row >= position.vertical + page {
-                position.vertical = row.saturating_sub(page.saturating_sub(1));
-            }
-            position.vertical = position.vertical.min(lines.saturating_sub(page));
+            position.vertical = position
+                .vertical
+                .clamp(min_top, max_top)
+                .min(lines.saturating_sub(page));
         }
     }
 
