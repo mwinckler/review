@@ -358,7 +358,17 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             .skip(offset)
             .take(visible.len())
             .map(|row| {
-                let indent = "  ".repeat(row.depth);
+                let current_diff_file = diff_file == Some(row.path.as_str());
+                let indent = if current_diff_file {
+                    Span::styled(
+                        format!("»{}", " ".repeat((row.depth * 2).saturating_sub(1))),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .remove_modifier(Modifier::DIM),
+                    )
+                } else {
+                    Span::raw("  ".repeat(row.depth))
+                };
                 let (mark, color) = if row.file.is_some() {
                     if row.viewed == 1 {
                         ("✓", Color::Green)
@@ -376,7 +386,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     (arrow, Color::Reset)
                 };
                 let mut spans = vec![
-                    Span::raw(indent),
+                    indent,
                     Span::styled(format!("{mark} "), Style::default().fg(color)),
                     Span::raw(display_path(row.name())),
                 ];
@@ -410,8 +420,8 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 if row.viewed == row.total {
                     style = style.add_modifier(Modifier::DIM);
                 }
-                if diff_file == Some(row.path.as_str()) {
-                    style = style.bg(Color::Rgb(21, 27, 36));
+                if current_diff_file {
+                    style = style.bg(Color::Rgb(28, 36, 47));
                 }
                 ListItem::new(Line::from(spans)).style(style)
             })
