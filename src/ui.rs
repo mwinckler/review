@@ -421,7 +421,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     style = style.add_modifier(Modifier::DIM);
                 }
                 if current_diff_file {
-                    style = style.bg(Color::Rgb(28, 36, 47));
+                    style = style.bg(Color::Rgb(36, 36, 36));
                 }
                 ListItem::new(Line::from(spans)).style(style)
             })
