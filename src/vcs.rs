@@ -362,6 +362,21 @@ impl Repository {
         Ok(())
     }
 
+    pub fn verify_checkout(&self, expected_head: &str) -> Result<()> {
+        let revision = match self.backend {
+            Backend::Git => "HEAD",
+            Backend::Jj => "@-",
+        };
+        let head = self
+            .resolve(revision, false)
+            .context("could not verify the workspace revision")?;
+        ensure!(
+            head == expected_head,
+            "the workspace is at a different revision than the pinned review"
+        );
+        Ok(())
+    }
+
     fn check_checkout_paths(&self, head: &str) -> Result<()> {
         let comparison = self.resolve_snapshot("@", head, ComparisonMode::Direct, true)?;
         let changes = self.changes(&comparison)?;

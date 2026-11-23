@@ -50,12 +50,36 @@ pub struct EditorLocation {
     pub read_only: bool,
 }
 
+pub enum EditorWorkspace {
+    Current,
+    Verified,
+    Snapshot,
+}
+
 pub fn location(
     repo: &Repository,
     comparison: &Comparison,
     change: &Change,
     source: &HunkLocation,
     snapshots: &Path,
+) -> Result<EditorLocation> {
+    resolve_location(
+        repo,
+        comparison,
+        change,
+        source,
+        snapshots,
+        EditorWorkspace::Current,
+    )
+}
+
+fn resolve_location(
+    repo: &Repository,
+    comparison: &Comparison,
+    change: &Change,
+    source: &HunkLocation,
+    snapshots: &Path,
+    workspace: EditorWorkspace,
 ) -> Result<EditorLocation> {
     ensure!(
         source.path == change.path,
@@ -76,7 +100,14 @@ pub fn location(
             .count()
             .max(1),
     );
-    if !old && change.new.kind == "file" {
+    if !old
+        && change.new.kind == "file"
+        && match workspace {
+            EditorWorkspace::Current => true,
+            EditorWorkspace::Verified => repo.verify_checkout(&comparison.head_id).is_ok(),
+            EditorWorkspace::Snapshot => false,
+        }
+    {
         let file = repo.root.join(&change.path);
         if fs::symlink_metadata(&file).is_ok_and(|metadata| metadata.is_file())
             && let Ok(file) = file.canonicalize()
@@ -189,6 +220,7 @@ struct Job {
     comparison: Comparison,
     change: Change,
     source: HunkLocation,
+    workspace: EditorWorkspace,
 }
 
 enum Request {
@@ -259,12 +291,13 @@ impl EditorWorker {
                         command::require(program, &job.repo.root, setting)?;
                         command::require(editor, &job.repo.root, setting)?;
                     }
-                    let location = location(
+                    let location = resolve_location(
                         &job.repo,
                         &job.comparison,
                         &job.change,
                         &job.source,
                         &snapshots,
+                        job.workspace,
                     )?;
                     let file = location
                         .file
@@ -337,12 +370,24 @@ impl EditorWorker {
         change: &Change,
         source: HunkLocation,
     ) -> Result<()> {
+        self.request_with_workspace(repo, comparison, change, source, EditorWorkspace::Current)
+    }
+
+    pub fn request_with_workspace(
+        &self,
+        repo: &Repository,
+        comparison: &Comparison,
+        change: &Change,
+        source: HunkLocation,
+        workspace: EditorWorkspace,
+    ) -> Result<()> {
         self.sender
             .try_send(Request::Open(Box::new(Job {
                 repo: repo.clone(),
                 comparison: comparison.clone(),
                 change: change.clone(),
                 source,
+                workspace,
             })))
             .context("editor launch queue is busy or stopped")
     }

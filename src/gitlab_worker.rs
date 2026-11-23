@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 use crate::{
-    gitlab::{Checkout, GitLab},
+    gitlab::GitLab,
     gitlab_review::{ReviewDecision, SubmissionCheck, SubmissionPreview},
     store::{SavedSession, SessionLock},
     vcs::Repository,
@@ -72,12 +72,14 @@ impl GitLabWorker {
                     }
                     GitLabJob::Refresh => {
                         ensure!(context.publication.attempt.is_none(), "A pending draft review is saved. Finish it in GitLab or start a fresh MR review; P rechecks its receipts");
-                        let checkout = if context.conductor_managed {
-                            Checkout::PreserveWorkspace
-                        } else {
-                            Checkout::Direct
-                        };
-                        let mut prepared = client.prepare(&repo, &context.remote, context.merge_request.iid, checkout)?;
+                        if !context.external_workspace {
+                            repo.ensure_clean()?;
+                        }
+                        let mut prepared = client.prepare(&repo, &context.remote, context.merge_request.iid)?;
+                        if !context.external_workspace {
+                            prepared.checkout.checkout_direct(&repo)?;
+                        }
+                        prepared.gitlab.external_workspace = context.external_workspace;
                         prepared.gitlab.publication = context.publication;
                         prepared.gitlab.replies = context.replies;
                         let invalidated = saved.review.reconcile(prepared.comparison, prepared.changes);

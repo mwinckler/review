@@ -15,10 +15,10 @@ use url::Url;
 
 use crate::{
     comments::DiffSide,
-    conductor::{Conductor, ConductorStartup},
     editor::remap_range,
     gitlab_comments::{Discussion, DiscussionReply, matching_change},
     gitlab_review::Publication,
+    plugins::CheckoutTarget,
     vcs::{Change, Comparison, Repository, validate_commit_id},
 };
 
@@ -191,8 +191,8 @@ pub struct GitLabReview {
     pub project: Project,
     pub remote: String,
     pub merge_request: MergeRequest,
-    #[serde(default)]
-    pub conductor_managed: bool,
+    #[serde(default, alias = "conductor_managed")]
+    pub external_workspace: bool,
     #[serde(default)]
     pub publication: Publication,
     #[serde(default)]
@@ -214,13 +214,7 @@ pub struct PreparedReview {
     pub gitlab: GitLabReview,
     pub comparison: Comparison,
     pub changes: Vec<Change>,
-    pub conductor_startup: Option<ConductorStartup>,
-}
-
-pub enum Checkout {
-    Direct,
-    Conductor(Conductor),
-    PreserveWorkspace,
+    pub checkout: CheckoutTarget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -545,16 +539,7 @@ impl GitLab {
         )
     }
 
-    pub fn prepare(
-        &self,
-        repo: &Repository,
-        remote: &str,
-        iid: u64,
-        checkout: Checkout,
-    ) -> Result<PreparedReview> {
-        if !matches!(checkout, Checkout::PreserveWorkspace) {
-            repo.ensure_clean()?;
-        }
+    pub fn prepare(&self, repo: &Repository, remote: &str, iid: u64) -> Result<PreparedReview> {
         let remotes = repo.remotes()?;
         let remote_url = remotes
             .iter()
@@ -633,32 +618,21 @@ impl GitLab {
             project: self.project.clone(),
             remote: remote.to_owned(),
             merge_request: current,
-            conductor_managed: !matches!(checkout, Checkout::Direct),
+            external_workspace: false,
             publication: Publication::default(),
             discussions: Vec::new(),
             replies: Vec::new(),
         };
         self.load_discussions(&mut gitlab, &comparison, &changes)?;
-        let conductor_startup = match checkout {
-            Checkout::Direct => {
-                repo.checkout_review(
-                    &mr.source_branch,
-                    &refs.head_sha,
-                    &source_remote,
-                    &mr.source_branch,
-                )?;
-                None
-            }
-            Checkout::Conductor(conductor) => {
-                Some(conductor.start(repo, &mr.source_branch, &source_remote, refs.head_sha)?)
-            }
-            Checkout::PreserveWorkspace => None,
-        };
         Ok(PreparedReview {
             gitlab,
             comparison,
             changes,
-            conductor_startup,
+            checkout: CheckoutTarget {
+                source_branch: mr.source_branch,
+                source_remote,
+                expected_head: refs.head_sha,
+            },
         })
     }
 }

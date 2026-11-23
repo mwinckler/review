@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::Deserialize;
 
-use crate::{editor::EditorConfig, renderer::RendererConfig};
+use crate::{editor::EditorConfig, plugins::PluginConfig, renderer::RendererConfig};
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -18,6 +18,7 @@ pub struct Config {
     pub editor: EditorConfig,
     pub update_check: bool,
     pub keybindings: BTreeMap<String, String>,
+    pub plugins: BTreeMap<String, PluginConfig>,
     #[serde(skip)]
     bindings: HashMap<(KeyCode, KeyModifiers), Vec<KeyEvent>>,
 }
@@ -29,6 +30,7 @@ impl Default for Config {
             editor: EditorConfig::default(),
             update_check: true,
             keybindings: BTreeMap::new(),
+            plugins: BTreeMap::new(),
             bindings: HashMap::new(),
         }
     }
@@ -67,6 +69,11 @@ impl Config {
                 .is_some_and(|program| !program.is_empty()),
             "editor.command must contain an executable"
         );
+        for (id, plugin) in &config.plugins {
+            plugin
+                .validate()
+                .with_context(|| format!("invalid plugin configuration for {id:?}"))?;
+        }
         for (source, action) in &config.keybindings {
             let source =
                 parse_key(source).with_context(|| format!("invalid keybinding {source:?}"))?;

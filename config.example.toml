@@ -20,3 +20,11 @@ command = ["xdg-terminal-exec", "--", "nvim", "+{line}", "{read_only}", "--", "{
 "Alt-b" = "previous_file"
 V = "toggle_viewed"
 "Alt-j" = "next_unviewed"
+
+# Register a trusted workspace adapter for new GitLab MR reviews.
+# [plugins.workspace_runner]
+# label = "Workspace Runner"
+# capability = "workspace_checkout"
+# command = ["/opt/workspace-runner/bin/review-adapter"]
+# repositories = ["/home/me/src/my-project"]
+# timeout_ms = 300000

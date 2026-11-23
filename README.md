@@ -227,21 +227,17 @@ reviewed commit intact. Fork MRs reuse a matching source remote or add one named
 **Local edits and divergent Git branches require attention before switching.**
 Review stops with instructions rather than discarding work or resetting history.
 
-If `conductor` is available on `PATH`, Review asks whether to check out and
-run the MR in Conductor. Choose `y` to let Conductor switch the source branch
-and start the workspace, or press `Enter` for Review's regular checkout. The
-pinned MR diff opens while Conductor starts. Review reports when the workspace
-is ready or if startup fails. Run Review in a registered, initialized, stopped
-Treefort workspace to use Conductor.
-**Only run branches you trust:** Conductor fetches the current head of the branch
-and runs its code with access to the workspace's development environment.
+If you configure a [workspace plugin](#workspace-plugins) for this repository,
+Review offers it alongside its regular checkout. Choose the plugin and confirm
+to let it prepare the workspace. The pinned MR diff opens while the plugin
+starts. Review reports when the workspace is ready or if startup fails.
 
 The comparison uses GitLab's recorded merge-base and source-head snapshots. MR
 identity and complete diff references are saved with the session, so resume and
 local comments retain their reviewed version. The header shows the MR's title and
 target/source branch labels with pinned snapshot IDs. Press `r` to fetch and
 prepare the latest MR version, preserving matching viewed markers and comment
-anchors. For Conductor-managed reviews, `r` updates the review snapshots and
+anchors. For plugin-managed reviews, `r` updates the review snapshots and
 leaves the workspace on its current checkout. GitLab requests and fetches have
 a 90-second command timeout, and refresh runs in the background.
 
@@ -732,6 +728,65 @@ receives `REVIEW_EDITOR_READ_ONLY=1` for snapshots and `0` for working files.
 Use an editor bridge script to customize window selection or editor integration.
 Editor preparation and launching run in the background; failures appear in the
 footer.
+
+### Workspace plugins
+
+A workspace plugin is a user-configured executable that prepares the current
+checkout for a new GitLab MR review. Install it outside the repository and
+register it in your Review config:
+
+```toml
+[plugins.workspace_runner]
+label = "Workspace Runner"
+capability = "workspace_checkout"
+command = ["/opt/workspace-runner/bin/review-adapter"]
+repositories = ["/home/me/src/my-project"]
+timeout_ms = 300000
+```
+
+Use an absolute executable path followed by any fixed arguments. Review matches
+the optional `repositories` list against canonical repository roots. Omit the
+list to offer the plugin in every repository. The default timeout is five
+minutes. Review reads plugin registrations from your user config or the file you
+explicitly select with `--config`.
+
+**Install plugins and run branches only if you trust them.** Plugins run with
+your permissions and inherit your environment. Some tools re-fetch the branch
+and may run a newer commit. Review verifies the checkout after the plugin
+returns, which cannot undo code the plugin already ran.
+
+Review opens the pinned diff even if startup fails. Editor links use read-only
+snapshots during startup or after a failure. Resuming a plugin-managed review
+reopens the saved diff; refreshing updates snapshots and discussions while
+preserving the checkout. To stop services launched by a plugin, use the
+workspace tool's own controls, including after a timeout or after quitting
+Review during startup.
+
+#### Workspace checkout protocol
+
+Review runs the configured command in the repository root and sends one UTF-8
+JSON object on stdin, followed by EOF:
+
+```json
+{
+  "protocol_version": 1,
+  "action": "workspace_checkout",
+  "backend": "git",
+  "source_branch": "feature/login",
+  "source_remote": "review-gitlab-42",
+  "expected_head": "0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+The backend is `git` or `jj`. The source remote is the local remote name and
+may point to a fork. Check the protocol version and use the provided head
+commit to guard against branch movement before running source code. Leave Git
+`HEAD` or Jujutsu `@-` at `expected_head` and exit zero once the workspace is
+ready. On failure, exit nonzero with a concise diagnostic as the last
+nonempty line on stderr. Review captures stdout and stderr and reports
+failures in the footer.
+
+### Diff rendering
 
 Diff jobs run in the background. The folder preview combines separately cached
 file diffs, so collapsing a file is immediate and expanding it only renders

@@ -36,10 +36,6 @@ fn missing(program: &OsStr, setting: Option<&str>) -> anyhow::Error {
             "Install `xdg-terminal-exec`".into(),
             " See https://github.com/Vladimir-csp/xdg-terminal-exec.",
         ),
-        Some("conductor") => (
-            "Reinstall Conductor".into(),
-            " You can also retry with Review's regular checkout.",
-        ),
         Some("sh") => ("Install a POSIX shell that provides `sh`".into(), ""),
         Some("cat" | "chmod" | "mkdir" | "rm") => {
             ("Install your system's core utilities".into(), "")

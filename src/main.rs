@@ -18,12 +18,12 @@ use review::{
     app::{App, Focus},
     comment_dialog::{CommentAction, CommentDialog, CommentDraft},
     comments::write_todo,
-    conductor::{Conductor, ConductorStartup},
     config::Config,
-    editor::EditorWorker,
-    gitlab::{Checkout, GitLab, MrReference, Project},
+    editor::{EditorWorker, EditorWorkspace},
+    gitlab::{GitLab, MrReference, Project},
     gitlab_ui::{self, Pick},
     gitlab_worker::{GitLabJob, GitLabOutcome, GitLabWorker},
+    plugins::{WorkspaceLaunch, WorkspaceStartup},
     refresh::RefreshWorker,
     renderer::{DiffPreview, FolderPreview, RenderOptions, RenderWorker},
     restore::RestoreState,
@@ -37,6 +37,12 @@ use review::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 struct InputModes;
+
+enum WorkspaceState {
+    Idle,
+    Starting(WorkspaceStartup),
+    Failed,
+}
 
 impl Drop for InputModes {
     fn drop(&mut self) {
@@ -363,15 +369,15 @@ fn main() -> Result<()> {
     };
     let config = Config::load(&config_path, cli.config.is_some())?;
     let resuming = resume_id.is_some();
-    let mut conductor_startup = None;
+    let mut workspace_launch = None;
     let (mut saved, lock) = if let Some(id) = resume_id {
         store.open(&id)?
     } else {
         let review = if let Some(Commands::Gitlab(args)) = &cli.command {
-            let Some((review, startup)) = start_gitlab(&repo, args)? else {
+            let Some((review, launch)) = start_gitlab(&repo, args, &config)? else {
                 return Ok(());
             };
-            conductor_startup = startup;
+            workspace_launch = launch;
             review
         } else {
             let comparison = if let Some(expression) = cli.comparison {
@@ -413,9 +419,21 @@ fn main() -> Result<()> {
     app.default_diff_context = config.renderer.default_context();
     app.session_label = saved.label();
     app.message = format!("Session {} · ? help", app.session_label);
-    if conductor_startup.is_some() {
-        app.message.push_str(" · Conductor is starting.");
-    }
+    let workspace = if let Some(launch) = workspace_launch {
+        let label = launch.plugin.label.clone();
+        match launch.start(&repo) {
+            Ok(startup) => {
+                app.message.push_str(&format!(" · {label} is starting."));
+                WorkspaceState::Starting(startup)
+            }
+            Err(error) => {
+                app.message = format!("{label}: {}", ui::display_path(&format!("{error:#}")));
+                WorkspaceState::Failed
+            }
+        }
+    } else {
+        WorkspaceState::Idle
+    };
     if resuming && app.review.gitlab.is_some() {
         app.submission_action = Some(GitLabJob::Discussions);
     }
@@ -444,7 +462,7 @@ fn main() -> Result<()> {
             (&worker, &editor, &mut gitlab_worker),
             (&store, &mut saved, &lock),
             &config,
-            conductor_startup,
+            workspace,
         )
     });
     // A terminal error can occur mid-request. Join the writer before any final save.
@@ -463,7 +481,8 @@ fn main() -> Result<()> {
 fn start_gitlab(
     repo: &Repository,
     args: &GitLabArgs,
-) -> Result<Option<(Review, Option<ConductorStartup>)>> {
+    config: &Config,
+) -> Result<Option<(Review, Option<WorkspaceLaunch>)>> {
     let reference = args.mr.as_deref().map(MrReference::parse).transpose()?;
     let mut remotes = Vec::new();
     for (name, url) in repo.remotes()? {
@@ -519,28 +538,61 @@ fn start_gitlab(
             }
         }
     };
-    let mut checkout = Checkout::Direct;
-    if let Some(conductor) = Conductor::find() {
-        println!(
-            "Conductor runs the latest source branch with access to your workspace's development environment. Only run branches you trust."
-        );
-        print!(
-            "Check out and run {}!{iid} in Conductor? [y/N] ",
-            ui::display_path(&project.path)
-        );
-        io::stdout().flush()?;
-        let mut reply = String::new();
-        io::stdin().read_line(&mut reply)?;
-        let reply = reply.trim();
-        if reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes") {
-            checkout = Checkout::Conductor(conductor);
+    repo.ensure_clean()?;
+    eprintln!("Fetching and preparing MR !{iid}…");
+    let mut prepared = gitlab.prepare(repo, remote, iid)?;
+    let plugins: Vec<_> = config
+        .plugins
+        .values()
+        .filter(|plugin| plugin.handles_checkout(repo))
+        .collect();
+    let mut selected = None;
+    if !plugins.is_empty() {
+        let labels: Vec<_> = std::iter::once("Review's regular checkout".to_owned())
+            .chain(plugins.iter().map(|plugin| plugin.label.clone()))
+            .collect();
+        loop {
+            match gitlab_ui::pick("Choose a workspace checkout", labels.clone())? {
+                Pick::Selected(0) => break,
+                Pick::Selected(index) => {
+                    let plugin = plugins[index - 1];
+                    println!(
+                        "{} may run code from the source branch with your permissions. Only run branches you trust.",
+                        plugin.label
+                    );
+                    print!(
+                        "Check out {}!{iid} ({}) with {}? [y/N] ",
+                        ui::display_path(&project.path),
+                        ui::display_path(&prepared.checkout.source_branch),
+                        plugin.label
+                    );
+                    io::stdout().flush()?;
+                    let mut reply = String::new();
+                    io::stdin().read_line(&mut reply)?;
+                    let reply = reply.trim();
+                    if reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes") {
+                        selected = Some(plugin.clone());
+                    }
+                    break;
+                }
+                Pick::Reload => continue,
+                Pick::Cancel => return Ok(None),
+            }
         }
     }
-    eprintln!("Fetching and preparing MR !{iid}…");
-    let prepared = gitlab.prepare(repo, remote, iid, checkout)?;
+    let launch = if let Some(plugin) = selected {
+        prepared.gitlab.external_workspace = true;
+        Some(WorkspaceLaunch {
+            plugin,
+            target: prepared.checkout,
+        })
+    } else {
+        prepared.checkout.checkout_direct(repo)?;
+        None
+    };
     let mut review = Review::new(prepared.comparison, prepared.changes);
     review.gitlab = Some(prepared.gitlab);
-    Ok(Some((review, prepared.conductor_startup)))
+    Ok(Some((review, launch)))
 }
 
 fn install_diff_preview(
@@ -566,7 +618,7 @@ fn run(
     workers: (&RenderWorker, &EditorWorker, &mut GitLabWorker),
     session: (&SessionStore, &mut SavedSession, &Arc<SessionLock>),
     config: &Config,
-    mut conductor_startup: Option<ConductorStartup>,
+    mut workspace: WorkspaceState,
 ) -> Result<()> {
     let (worker, editor, gitlab_worker) = workers;
     let (store, saved, lock) = session;
@@ -781,15 +833,23 @@ fn run(
             };
             redraw = true;
         }
-        if let Some(result) = conductor_startup
-            .as_ref()
-            .and_then(ConductorStartup::take_finished)
+        if let WorkspaceState::Starting(startup) = &mut workspace
+            && let Some(result) = startup.take_finished()
         {
-            conductor_startup = None;
-            app.message = match result {
-                Ok(()) => "Conductor workspace is ready.".into(),
-                Err(error) => format!("{error:#}"),
-            };
+            match result {
+                Ok(()) => {
+                    app.message = format!("{} workspace is ready.", startup.label);
+                    workspace = WorkspaceState::Idle;
+                }
+                Err(error) => {
+                    app.message = format!(
+                        "{}: {}",
+                        startup.label,
+                        ui::display_path(&format!("{error:#}"))
+                    );
+                    workspace = WorkspaceState::Failed;
+                }
+            }
             redraw = true;
         }
         if let Some(version) = updates.as_ref().and_then(UpdateCheck::take_available) {
@@ -962,10 +1022,6 @@ fn run(
                         Err(error) => app.message = format!("Comment: {error:#}"),
                     }
                 }
-                CommentAction::WriteTodo(_) if conductor_startup.is_some() => {
-                    app.message =
-                        "Wait for Conductor before writing TODOs to the workspace.".into();
-                }
                 CommentAction::WriteTodo(id) => {
                     let result = app
                         .review
@@ -974,6 +1030,25 @@ fn run(
                         .position(|comment| comment.id == id)
                         .context("Comment was removed")
                         .and_then(|index| {
+                            match workspace {
+                                WorkspaceState::Starting(_) => {
+                                    anyhow::bail!("Wait until the workspace is ready.");
+                                }
+                                WorkspaceState::Failed => {
+                                    anyhow::bail!(
+                                        "Check the workspace after the startup failure and reopen the review before writing to source."
+                                    );
+                                }
+                                WorkspaceState::Idle => {}
+                            }
+                            if app
+                                .review
+                                .gitlab
+                                .as_ref()
+                                .is_some_and(|gitlab| gitlab.external_workspace)
+                            {
+                                repo.verify_checkout(&app.review.comparison.head_id)?;
+                            }
                             let receipt =
                                 write_todo(repo, &app.review, &app.review.comments[index])?;
                             app.review.comments[index].updated_at = receipt.written_at;
@@ -1098,7 +1173,19 @@ fn run(
                         .iter()
                         .find(|change| change.path == source.path)
                         .context("Selected file is no longer in the comparison")?;
-                    editor.request(repo, app.diff_comparison(), change, source)
+                    let mode = if !matches!(workspace, WorkspaceState::Idle) {
+                        EditorWorkspace::Snapshot
+                    } else if app
+                        .review
+                        .gitlab
+                        .as_ref()
+                        .is_some_and(|gitlab| gitlab.external_workspace)
+                    {
+                        EditorWorkspace::Verified
+                    } else {
+                        EditorWorkspace::Current
+                    };
+                    editor.request_with_workspace(repo, app.diff_comparison(), change, source, mode)
                 });
             app.message = match result {
                 Ok(()) => "Opening editor…".into(),
@@ -1133,7 +1220,7 @@ fn run(
                         .review
                         .gitlab
                         .as_ref()
-                        .is_some_and(|gitlab| gitlab.conductor_managed)
+                        .is_some_and(|gitlab| gitlab.external_workspace)
                     {
                         " · workspace unchanged"
                     } else {
