@@ -854,7 +854,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             "Shift-n/p        Go to the next or previous file in a folder diff.\n",
             "u                Toggle unviewed-only files\n",
             "i / z            Toggle inline / full-width diff\n",
-            "+ / -            Change context for the selected diff file.\n",
+            "+/-, Shift-+/-   Change this file's diff context by 1 or 10 lines.\n",
             "r                Refresh revisions, keep matching progress\n",
             "Esc              Clear filters\n",
             "q / Ctrl-c       Save and quit; q stays in a focused input.\n",

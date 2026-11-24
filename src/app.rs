@@ -1125,7 +1125,8 @@ impl App {
             self.jump_diff_file(forward);
             return;
         }
-        match key.code {
+        let (code, modifiers) = crate::input::normalize_diff_context_key(key);
+        match code {
             KeyCode::Char('o') => self.expand_comment(),
             KeyCode::Char('c') => {
                 if self.rendering {
@@ -1291,8 +1292,13 @@ impl App {
             KeyCode::Char('i') => {
                 self.review.view.inline = !self.review.view.inline;
             }
-            KeyCode::Char('+' | '-') if !key.modifiers.contains(KeyModifiers::ALT) => {
-                self.adjust_diff_context(key.code == KeyCode::Char('+'));
+            KeyCode::Char(ch @ ('+' | '-')) if !modifiers.contains(KeyModifiers::ALT) => {
+                let step = if modifiers.contains(KeyModifiers::SHIFT) {
+                    10
+                } else {
+                    1
+                };
+                self.adjust_diff_context(if ch == '+' { step } else { -step });
             }
             KeyCode::Char('z') => {
                 self.review.view.fullscreen = !self.review.view.fullscreen;
@@ -1345,7 +1351,7 @@ impl App {
         }
     }
 
-    fn adjust_diff_context(&mut self, increase: bool) {
+    fn adjust_diff_context(&mut self, step: i32) {
         let Some(default) = self.default_diff_context else {
             self.message = "Set {context} in renderer.command to adjust diff context.".into();
             return;
@@ -1367,11 +1373,7 @@ impl App {
         };
         let view = &mut self.review.view;
         let current = view.diff_context_for(&path).unwrap_or(default);
-        let lines = if increase {
-            current.saturating_add(1)
-        } else {
-            current.saturating_sub(1)
-        };
+        let lines = current.saturating_add_signed(step);
         self.message = format!("Diff context: {lines} · {}", crate::ui::display_path(&path));
         if lines == view.diff_context.unwrap_or(default) {
             view.file_diff_contexts.remove(&path);

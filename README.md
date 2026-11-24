@@ -485,6 +485,7 @@ Repository content and persistent editor snapshots are preserved.
 | `u` | Toggle the unviewed-only filter |
 | `i` | Toggle inline and side-by-side rendering |
 | `+` / `-` | Increase or decrease context for the selected diff file by one line. |
+| `Shift-+` / `Shift--` | Increase or decrease context for the selected diff file by ten lines. |
 | `z` | Toggle a full-width diff |
 | `Esc` | Clear file and revision filters, or cancel a search or Flash prompt. |
 | `r` | Refresh the comparison |
@@ -515,7 +516,7 @@ cursor and marks it with `»`. Press `Space` to mark that file viewed and collap
 its diff to the filename heading. The cursor moves to the next file heading, or
 stays on the last file. Press `Space` on a viewed heading to mark its file
 unviewed and expand its diff.
-Press `+` or `-` to adjust context for the file under the diff cursor. That file's
+Use the context shortcuts to adjust the file under the diff cursor. That file's
 body shows a spinner at its existing height while the new diff renders.
 Viewed files and fully viewed folders appear slightly dimmed in the tree.
 Narrow terminals display the focused pane at full width.
@@ -714,9 +715,9 @@ and `{display}` (`inline` or `side-by-side`). Filenames/extensions are preserved
 for language detection. ANSI colors are rendered inside the TUI. Exit codes 0
 and 1 support conventional diff tools.
 
-Press `+` or `-` to change the number of unchanged lines around each change.
-The setting is saved with the review and applies to every file and folder
-preview. Difftastic starts from its configured `--context` or `DFT_CONTEXT`
+The context shortcuts change the number of unchanged lines around each change.
+Review saves the setting for each file and uses it in both file and folder
+previews. Difftastic starts from its configured `--context` or `DFT_CONTEXT`
 value, and unified `diff` starts from `-u` (3 lines) or `-U<N>`. To enable
 the shortcuts for a custom renderer, pass `{context}` as part of its context
 argument. The placeholder starts at 3 lines.
@@ -800,7 +801,9 @@ Key aliases override matching defaults in navigation mode. Comment dialogs, sear
 and Flash prompts use typed characters for their own input. Keys may be a character,
 a named key (`Space`, `Enter`, `Tab`, `BackTab`, `Esc`, `Backspace`, arrows, `PageUp`,
 `PageDown`, `Home`, `End`), or a `Ctrl-`/`Alt-` combination. Use uppercase
-characters for shifted letters.
+characters for shifted letters. Use `Shift-+` and `Shift--` for shifted context
+keys. `Shift-+` requires a terminal that reports Shift separately from `+`;
+you can also bind `increase_diff_context_by_ten` to a key of your choice.
 The quit shortcuts take precedence over key aliases.
 
 Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `last`,
@@ -809,7 +812,8 @@ Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `la
 `open_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
 `manage_comments`, `toggle_comments`, `submit_review`, `toggle_viewed`,
 `toggle_unviewed`, `toggle_inline`, `increase_diff_context`,
-`decrease_diff_context`, `toggle_fullscreen`, `search`, `flash`,
+`decrease_diff_context`, `increase_diff_context_by_ten`,
+`decrease_diff_context_by_ten`, `toggle_fullscreen`, `search`, `flash`,
 `manage_sessions`, `edit_revisions`,
 `next_match`, `previous_match`, `refresh`, `clear_filters`, `help`, `quit`.
 

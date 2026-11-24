@@ -1,5 +1,16 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+pub(crate) fn normalize_diff_context_key(key: KeyEvent) -> (KeyCode, KeyModifiers) {
+    // Terminals can send the shifted character or the base key with Shift.
+    match key.code {
+        KeyCode::Char('_') => (KeyCode::Char('-'), key.modifiers | KeyModifiers::SHIFT),
+        KeyCode::Char('=') if key.modifiers.contains(KeyModifiers::SHIFT) => {
+            (KeyCode::Char('+'), key.modifiers)
+        }
+        _ => (key.code, key.modifiers),
+    }
+}
+
 pub(crate) fn insert(text: &mut String, cursor: &mut usize, value: &str) {
     let value = sanitize(value);
     text.insert_str(*cursor, &value);

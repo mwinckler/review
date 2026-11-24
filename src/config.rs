@@ -99,11 +99,12 @@ impl Config {
     }
 }
 
-fn normalized(mut key: KeyEvent) -> (KeyCode, KeyModifiers) {
-    if matches!(key.code, KeyCode::Char(_)) {
-        key.modifiers.remove(KeyModifiers::SHIFT);
+fn normalized(key: KeyEvent) -> (KeyCode, KeyModifiers) {
+    let (code, mut modifiers) = crate::input::normalize_diff_context_key(key);
+    if matches!(code, KeyCode::Char(ch) if !matches!(ch, '+' | '-')) {
+        modifiers.remove(KeyModifiers::SHIFT);
     }
-    (key.code, key.modifiers)
+    (code, modifiers)
 }
 
 fn parse_key(mut name: &str) -> Result<KeyEvent> {
@@ -114,6 +115,9 @@ fn parse_key(mut name: &str) -> Result<KeyEvent> {
             name = rest;
         } else if let Some(rest) = name.strip_prefix("Alt-") {
             modifiers.insert(KeyModifiers::ALT);
+            name = rest;
+        } else if let Some(rest @ ("+" | "-" | "=")) = name.strip_prefix("Shift-") {
+            modifiers.insert(KeyModifiers::SHIFT);
             name = rest;
         } else {
             break;
@@ -138,7 +142,7 @@ fn parse_key(mut name: &str) -> Result<KeyEvent> {
             let mut chars = value.chars();
             match (chars.next(), chars.next()) {
                 (Some(ch), None) if !ch.is_control() => KeyCode::Char(ch),
-                _ => bail!("expected a character, named key, or Ctrl-/Alt- key"),
+                _ => bail!("expected a character, named key, Ctrl-/Alt- key, or Shift-+/Shift--"),
             }
         }
     };
@@ -182,6 +186,8 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "toggle_inline" => &["i"],
         "increase_diff_context" => &["+"],
         "decrease_diff_context" => &["-"],
+        "increase_diff_context_by_ten" => &["Shift-+"],
+        "decrease_diff_context_by_ten" => &["Shift--"],
         "toggle_fullscreen" => &["z"],
         "search" => &["/"],
         "flash" => &["s"],
