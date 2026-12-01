@@ -227,10 +227,11 @@ fn line_comments_autosave_resume_and_write_source_todos_only_after_confirmation(
         let mut start = command();
         start.args(["--base", "feature"]);
         let mut terminal = Pty::spawn(start);
-        terminal.wait_until(|text| text.contains("first();"));
+        terminal.wait_until(|text| text.contains("second();"));
         terminal.output.clear();
         terminal.send(b"j");
-        terminal.wait_until(|text| text.contains("first();"));
+        // Ratatui skips unchanged cells; the first call can be split across writes.
+        terminal.wait_until(|text| text.contains("second();"));
         terminal.send(b"Vjx");
         terminal.wait_until(|text| text.contains("New line comment"));
         terminal.send(b"\x1b[200~Explain S range\r\ncontinued\x1b[201~\x13");
@@ -459,7 +460,8 @@ fn session_names_are_editable_in_the_tui_persist_on_resume_and_recheck_other_ses
                 .name
                 .is_none()
         );
-        drop(raced);
+        // A concurrently spawned child can briefly inherit the file descriptor.
+        FileExt::unlock(&raced).unwrap();
         terminal.send(b"\r");
         terminal.wait_until(|_| {
             store
