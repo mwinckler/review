@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Range,
 };
 
@@ -9,13 +9,14 @@ use crate::{
     gitlab_ui::SubmissionDialog,
     gitlab_worker::GitLabJob,
     hunks::{Hunk, HunkLocation, SourceLine},
-    renderer::FileHeading,
+    renderer::{FileHeading, RenderOptions, RenderWorker},
     restore::{Restore, RestoreState},
     revision_dialog::RevisionDialog,
+    revision_picker::{PickedDiff, RevisionPicker},
     session_dialog::{SessionAction, SessionDialog},
     state::{FolderPosition, Position, Review},
     tree::{self, Row},
-    vcs::{Backend, Change, Comparison, Revision},
+    vcs::{Backend, Change, Comparison, Repository, Revision},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{layout::Rect, text::Text};
@@ -43,6 +44,12 @@ enum DiffScrollMode {
 pub struct RevisionSelection {
     pub anchor: usize,
     pub cursor: usize,
+}
+
+struct UnfilteredNavigation {
+    selected: String,
+    active: String,
+    positions: BTreeMap<String, Position>,
 }
 
 impl RevisionSelection {
@@ -133,6 +140,10 @@ pub struct App {
     pub thread: Option<crate::thread::ThreadView>,
     pub revisions: Option<RevisionSelection>,
     pub revision_preview: Option<(Comparison, Vec<Change>)>,
+    pub(crate) revision_picker: Option<RevisionPicker>,
+    pub(crate) picked_diff: Option<PickedDiff>,
+    open_revision_picker: bool,
+    unfiltered_navigation: Option<UnfilteredNavigation>,
     hunk_actions: VecDeque<HunkNavigation>,
     pending_heading: Option<(String, usize)>,
     folder_restore: Option<Position>,
@@ -195,6 +206,10 @@ impl App {
             thread: None,
             revisions: None,
             revision_preview: None,
+            revision_picker: None,
+            picked_diff: None,
+            open_revision_picker: false,
+            unfiltered_navigation: None,
             hunk_actions: VecDeque::new(),
             pending_heading: None,
             folder_restore: None,
@@ -212,7 +227,7 @@ impl App {
         // Keep the headings reachable when the last matching file is marked viewed.
         let retained_directory =
             (self.focus == Focus::Diff && selected.ends_with('/')).then_some(selected);
-        self.rows = tree::rows_with_directory(&self.review, retained_directory);
+        self.rows = tree::rows_with_directory(&self.review, self.changes(), retained_directory);
         let selection = self
             .rows
             .iter()
@@ -279,9 +294,133 @@ impl App {
 
     pub fn preview_changes(&self) -> impl Iterator<Item = &Change> {
         let path = &self.review.view.active;
-        self.review.changes.iter().filter(move |change| {
+        self.changes().iter().filter(move |change| {
             change.path == *path || (path.ends_with('/') && change.path.starts_with(path))
         })
+    }
+
+    pub(crate) fn changes(&self) -> &[Change] {
+        self.picked_diff
+            .as_ref()
+            .map_or(&self.review.changes, |diff| &diff.changes)
+    }
+
+    pub fn revision_picker_open(&self) -> bool {
+        self.revision_picker
+            .as_ref()
+            .is_some_and(RevisionPicker::is_open)
+    }
+
+    pub fn has_picked_diff(&self) -> bool {
+        self.picked_diff.is_some()
+    }
+
+    pub fn has_multiple_picked_revisions(&self) -> bool {
+        self.picked_diff
+            .as_ref()
+            .is_some_and(|diff| diff.single.is_none())
+    }
+
+    pub fn request_picked_file(
+        &self,
+        worker: &RenderWorker,
+        repo: &Repository,
+        path: &str,
+        options: RenderOptions,
+    ) -> Option<u64> {
+        let files = self.picked_diff.as_ref()?.files.get(path)?;
+        Some(worker.request_picked_file(repo, files, options))
+    }
+
+    pub fn update_revision_picker(
+        &mut self,
+        repo: &Repository,
+        reload: bool,
+        previous_file: Option<&str>,
+    ) -> bool {
+        let result = (|| -> anyhow::Result<_> {
+            let open = std::mem::take(&mut self.open_revision_picker);
+            if open && self.revision_picker.is_none() {
+                let mut picker = RevisionPicker::default();
+                picker.load(repo, &self.review.comparison)?;
+                self.revision_picker = Some(picker);
+            }
+            let Some(picker) = &mut self.revision_picker else {
+                return Ok(None);
+            };
+            if open {
+                picker.open();
+            } else if reload {
+                picker.load(repo, &self.review.comparison)?;
+            }
+            if picker.take_update() {
+                picker
+                    .selected_diff(repo, &self.review.comparison)
+                    .map(Some)
+            } else {
+                Ok(None)
+            }
+        })();
+        match result {
+            Ok(Some(diff)) => {
+                if diff.is_some() || self.picked_diff.is_some() {
+                    self.set_picked_diff(diff, previous_file);
+                    return true;
+                }
+                false
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.message = format!("Revision picker: {error:#}");
+                self.revision_picker = None;
+                if self.picked_diff.is_some() {
+                    self.set_picked_diff(None, None);
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    fn set_picked_diff(&mut self, diff: Option<PickedDiff>, previous_file: Option<&str>) {
+        self.restore_pending_folder_position();
+        self.clear_preview();
+        self.revisions = None;
+        if diff.is_some() {
+            let view = &mut self.review.view;
+            if self.unfiltered_navigation.is_none() {
+                // Scroll positions belong to the snapshots that produced them.
+                self.unfiltered_navigation = Some(UnfilteredNavigation {
+                    selected: view.selected.clone(),
+                    active: view.active.clone(),
+                    positions: std::mem::take(&mut view.positions),
+                });
+            } else {
+                view.positions.clear();
+            }
+            if let Some(path) = previous_file {
+                view.selected = path.to_owned();
+            }
+        } else {
+            self.restore_unfiltered_navigation();
+        }
+        self.picked_diff = diff;
+        self.rebuild();
+    }
+
+    pub fn reset_picked_diff(&mut self) -> Option<String> {
+        self.picked_diff.as_ref()?;
+        let selected = self.review.view.selected.clone();
+        self.set_picked_diff(None, None);
+        Some(selected)
+    }
+
+    fn restore_unfiltered_navigation(&mut self) {
+        if let Some(navigation) = self.unfiltered_navigation.take() {
+            self.review.view.selected = navigation.selected;
+            self.review.view.active = navigation.active;
+            self.review.view.positions = navigation.positions;
+        }
     }
 
     pub(crate) fn file_heading_at(&self, row: usize) -> Option<&FileHeading> {
@@ -434,7 +573,11 @@ impl App {
 
     pub fn review_for_save(&self) -> Review {
         let mut review = self.review.clone();
-        if let Some(position) = &self.folder_restore {
+        if let Some(navigation) = &self.unfiltered_navigation {
+            review.view.selected.clone_from(&navigation.selected);
+            review.view.active.clone_from(&navigation.active);
+            review.view.positions.clone_from(&navigation.positions);
+        } else if let Some(position) = &self.folder_restore {
             review
                 .view
                 .positions
@@ -444,6 +587,9 @@ impl App {
     }
 
     pub fn revision_ids(&self) -> &[String] {
+        if self.picked_diff.is_some() {
+            return &[];
+        }
         self.active
             .and_then(|index| {
                 self.review
@@ -501,6 +647,7 @@ impl App {
         self.revision_preview
             .as_ref()
             .map(|(comparison, _)| comparison)
+            .or_else(|| self.picked_diff.as_ref()?.single.as_deref())
             .unwrap_or(&self.review.comparison)
     }
 
@@ -508,7 +655,7 @@ impl App {
         match &self.revision_preview {
             Some((_, changes)) => changes,
             None if self.revisions.is_some() => &[],
-            None => &self.review.changes,
+            None => self.changes(),
         }
     }
 
@@ -736,6 +883,14 @@ impl App {
         diff_lines: usize,
         terminal_width: u16,
     ) {
+        if !Self::is_quit_key(key)
+            && !self.network_busy
+            && let Some(picker) = &mut self.revision_picker
+            && picker.is_open()
+        {
+            picker.handle_key(key, page);
+            return;
+        }
         let before = self.folder_navigation();
         let cursor = self.diff_cursor_row();
         self.handle_input(key, page, diff_lines, terminal_width);
@@ -1084,6 +1239,13 @@ impl App {
         if self.focus == Focus::Comments && self.handle_comments_key(key, page, terminal_width) {
             return;
         }
+        if key.code == KeyCode::Esc
+            && self.picked_diff.is_some()
+            && let Some(picker) = &mut self.revision_picker
+        {
+            picker.clear();
+            return;
+        }
         if key.code == KeyCode::Esc && self.revisions.is_some() {
             self.clear_revision_filter();
         } else if self.focus == Focus::Diff && self.handle_line_selection(key, page, diff_lines) {
@@ -1129,7 +1291,9 @@ impl App {
         match code {
             KeyCode::Char('o') => self.expand_comment(),
             KeyCode::Char('c') => {
-                if self.rendering {
+                if self.has_multiple_picked_revisions() {
+                    self.message = "Select one revision to comment on its diff.".into();
+                } else if self.rendering {
                     self.message = "Wait for the diff to finish rendering".into();
                 } else if let Some(target) = self.comment_target() {
                     self.comment_action = Some(CommentAction::Compose(target));
@@ -1144,6 +1308,11 @@ impl App {
             }
             KeyCode::Char('S') => {
                 self.session_action = Some(SessionAction::Open);
+            }
+            KeyCode::Char('V') if !key.modifiers.contains(KeyModifiers::ALT) => {
+                if !self.resume_comment_draft() {
+                    self.open_revision_picker = true;
+                }
             }
             KeyCode::Char('B') if !key.modifiers.contains(KeyModifiers::ALT) => {
                 if self.review.gitlab.is_some() {
@@ -1161,7 +1330,11 @@ impl App {
                 self.open_submission();
             }
             KeyCode::Char('e') => {
-                self.editor_requested = true;
+                if self.has_multiple_picked_revisions() {
+                    self.message = "Select one revision to open its source in the editor.".into();
+                } else {
+                    self.editor_requested = true;
+                }
             }
             KeyCode::Char('Y') => {
                 self.copy_path_requested = true;
@@ -1249,6 +1422,11 @@ impl App {
                 }
             }
             KeyCode::Char(' ') => {
+                if self.picked_diff.is_some() {
+                    self.message =
+                        "Press Esc to return to the full comparison to mark files viewed.".into();
+                    return;
+                }
                 if self.in_folder_diff() {
                     self.toggle_viewed_in_directory();
                     return;
@@ -1438,7 +1616,7 @@ impl App {
     }
 
     fn confirm_restore(&mut self) {
-        if self.revisions.is_some() {
+        if self.revisions.is_some() || self.picked_diff.is_some() {
             self.message = "Press Esc to return to the full comparison before restoring.".into();
             return;
         }
@@ -1578,10 +1756,9 @@ impl App {
     }
 
     fn jump_file(&mut self, forward: bool, unviewed: bool) -> bool {
-        let len = self.review.changes.len();
+        let len = self.changes().len();
         let start = self.active.unwrap_or_else(|| {
-            self.review
-                .changes
+            self.changes()
                 .iter()
                 .position(|change| change.path.starts_with(&self.review.view.active))
                 .map(|first| {
@@ -1600,15 +1777,16 @@ impl App {
             } else {
                 (start + len - offset) % len
             };
-            let change = &self.review.changes[index];
+            let change = &self.changes()[index];
             if (!(unviewed || self.review.view.unviewed_only) || !self.review.is_viewed(change))
                 && change.path.to_lowercase().contains(&filter)
             {
-                self.review.view.selected = change.path.clone();
+                let path = change.path.clone();
                 self.review
                     .view
                     .collapsed
-                    .retain(|parent| !change.path.starts_with(parent));
+                    .retain(|parent| !path.starts_with(parent));
+                self.review.view.selected = path;
                 self.rebuild();
                 return true;
             }

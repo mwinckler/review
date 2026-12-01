@@ -149,6 +149,13 @@ struct CommitFiles {
     paths: Vec<String>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct PickerRevision {
+    pub id: String,
+    #[serde(flatten)]
+    pub revision: Revision,
+}
+
 impl Repository {
     pub fn remotes(&self) -> Result<Vec<(String, String)>> {
         let git = match self.backend {
@@ -1016,6 +1023,70 @@ impl Repository {
             mode: ComparisonMode::Direct,
             ..Comparison::default()
         })
+    }
+
+    pub(crate) fn picker_revisions(&self, comparison: &Comparison) -> Result<Vec<PickerRevision>> {
+        let single = comparison.mode == ComparisonMode::SingleRevision;
+        let range = if single {
+            comparison.head_id.clone()
+        } else {
+            format!("{}..{}", comparison.base_id, comparison.head_id)
+        };
+        match self.backend {
+            Backend::Jj => {
+                let output = self.run(
+                    &[
+                        "log",
+                        "--no-graph",
+                        "--reversed",
+                        "-r",
+                        &range,
+                        "-T",
+                        r#"json({"id" => stringify(change_id.shortest(3)), "commit_id" => commit_id, "parents" => parents.map(|parent| parent.commit_id()), "title" => description.first_line()}) ++ "\n""#,
+                    ],
+                    false,
+                )?;
+                Ok(serde_json::Deserializer::from_slice(&output)
+                    .into_iter::<PickerRevision>()
+                    .collect::<std::result::Result<_, _>>()?)
+            }
+            Backend::Git => {
+                let mut args = vec![
+                    "log",
+                    "--reverse",
+                    "--topo-order",
+                    "--no-color",
+                    "--no-decorate",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "--format=%H%x00%h%x00%P%x00%s",
+                    "--encoding=UTF-8",
+                    "--abbrev=8",
+                ];
+                if single {
+                    args.push("--no-walk");
+                }
+                args.extend([&range, "--"]);
+                let output = self.run(&args, false)?;
+                String::from_utf8_lossy(&output)
+                    .lines()
+                    .map(|line| {
+                        let fields: Vec<_> = line.splitn(4, '\0').collect();
+                        let [commit_id, id, parents, title] = fields.as_slice() else {
+                            bail!("Could not read revision history for the comparison.");
+                        };
+                        Ok(PickerRevision {
+                            id: (*id).to_owned(),
+                            revision: Revision {
+                                commit_id: (*commit_id).to_owned(),
+                                parents: parents.split_whitespace().map(str::to_owned).collect(),
+                                title: Some((*title).to_owned()),
+                            },
+                        })
+                    })
+                    .collect()
+            }
+        }
     }
 
     fn merge_base(&self, base: &str, head: &str) -> Result<String> {

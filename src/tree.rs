@@ -3,7 +3,7 @@ use std::{
     ops::Range,
 };
 
-use crate::state::Review;
+use crate::{state::Review, vcs::Change};
 
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -32,14 +32,18 @@ pub fn visible_range(rows: usize, selection: usize, height: usize) -> Range<usiz
 }
 
 pub fn rows(review: &Review) -> Vec<Row> {
-    rows_with_directory(review, None)
+    rows_with_directory(review, &review.changes, None)
 }
 
-pub(crate) fn rows_with_directory(review: &Review, retained_directory: Option<&str>) -> Vec<Row> {
+pub(crate) fn rows_with_directory(
+    review: &Review,
+    changes: &[Change],
+    retained_directory: Option<&str>,
+) -> Vec<Row> {
     let mut entries = BTreeMap::<String, Row>::new();
     let mut visible_directories = BTreeSet::new();
     let filter = review.view.filter.to_lowercase();
-    for (index, change) in review.changes.iter().enumerate() {
+    for (index, change) in changes.iter().enumerate() {
         let viewed = usize::from(review.is_viewed(change));
         let matches = change.path.to_lowercase().contains(&filter);
         let visible = matches && (!review.view.unviewed_only || viewed == 0);

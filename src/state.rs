@@ -86,8 +86,16 @@ impl Review {
     }
 
     pub fn test_line_counts(&self) -> Option<LineCounts> {
-        self.comparison.file_line_counts.as_ref().and_then(|files| {
-            self.changes
+        self.test_line_counts_for(&self.changes, self.comparison.file_line_counts.as_ref())
+    }
+
+    pub(crate) fn test_line_counts_for(
+        &self,
+        changes: &[Change],
+        file_counts: Option<&BTreeMap<String, LineCounts>>,
+    ) -> Option<LineCounts> {
+        file_counts.and_then(|files| {
+            changes
                 .iter()
                 .filter(|change| {
                     let (directories, filename) = change

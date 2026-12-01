@@ -193,6 +193,7 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "flash" => &["s"],
         "manage_sessions" => &["S"],
         "edit_revisions" => &["B"],
+        "pick_revisions" => &["V"],
         "next_match" => &["n"],
         "previous_match" => &["Alt-n"],
         "refresh" => &["r"],

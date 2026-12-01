@@ -19,7 +19,7 @@ use crate::{
 
 pub(crate) fn source_row(entry: CommentEntry<'_>, app: &App) -> Option<usize> {
     let target = entry.target(&app.review)?;
-    if app.revisions.is_some() {
+    if app.revisions.is_some() || app.has_picked_diff() {
         let original = app
             .review
             .changes

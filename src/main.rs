@@ -468,12 +468,13 @@ fn main() -> Result<()> {
     // A terminal error can occur mid-request. Join the writer before any final save.
     if let Some(reply) = gitlab_worker.finish() {
         saved = reply.saved;
+        app.reset_picked_diff();
         app.review = saved.review.clone();
         result = result.and(reply.result.map(|_| ()).map_err(anyhow::Error::msg));
     } else {
         app.restore_pending_folder_position();
     }
-    saved.review = app.review;
+    saved.review = app.review_for_save();
     let saved_result = lock.save(&mut saved);
     result.and(saved_result)
 }
@@ -600,8 +601,13 @@ fn install_diff_preview(
     preview: DiffPreview,
     page: usize,
 ) -> (Text<'static>, usize) {
-    app.hunks = preview.hunks;
-    app.source_lines = preview.source_lines;
+    if app.has_multiple_picked_revisions() {
+        app.hunks.clear();
+        app.source_lines.clear();
+    } else {
+        app.hunks = preview.hunks;
+        app.source_lines = preview.source_lines;
+    }
     app.rendering_rows = preview.rendering_rows;
     app.set_file_headings(preview.file_headings, preview.text.lines.len());
     let position = app.position();
@@ -705,6 +711,9 @@ fn run(
                     ));
                     app.begin_folder_preview();
                     folder_changed = true;
+                } else if let Some(id) = app.request_picked_file(worker, repo, &key.0, options) {
+                    folder = None;
+                    request_id = id;
                 } else {
                     folder = None;
                     request_id = worker.request_revisions(
@@ -744,7 +753,9 @@ fn run(
                 request_id = worker.cancel();
                 redraw = true;
             }
-            diff = Text::raw(if app.review.changes.is_empty() {
+            diff = Text::raw(if app.has_picked_diff() && app.diff_changes().is_empty() {
+                "The selected revisions have no file changes."
+            } else if !app.has_picked_diff() && app.review.changes.is_empty() {
                 "Comparison complete — the snapshots are identical"
             } else if app.review.view.unviewed_only
                 && app.review.viewed.len() == app.review.changes.len()
@@ -799,15 +810,13 @@ fn run(
             if let Some((change, context)) =
                 folder.request_next(&app.file_headings, viewport, cursor)
             {
-                request_id = worker.request_file(
-                    repo,
-                    comparison,
-                    change,
-                    RenderOptions {
-                        context,
-                        ..*options
-                    },
-                );
+                let options = RenderOptions {
+                    context,
+                    ..*options
+                };
+                request_id = app
+                    .request_picked_file(worker, repo, &change.path, options)
+                    .unwrap_or_else(|| worker.request_file(repo, comparison, change, options));
             } else if was_pending && !folder.has_pending_request() {
                 request_id = worker.cancel();
             }
@@ -881,11 +890,13 @@ fn run(
                         && (!app.network_busy || App::is_quit_key(key)) =>
                 {
                     app.message.clear();
+                    let picker_open = app.revision_picker_open();
                     let keys = if App::is_quit_key(key)
                         || app.searching
                         || app.flash.is_some()
                         || app.session_dialog.is_some()
                         || app.revision_dialog.is_some()
+                        || picker_open
                         || app.comments_overview_open()
                         || app.comment_editor_active()
                         || app.restore.is_some()
@@ -899,6 +910,7 @@ fn run(
                         let search = if app.focus == Focus::Diff
                             && app.session_dialog.is_none()
                             && app.revision_dialog.is_none()
+                            && !picker_open
                             && app.restore.is_none()
                             && !app.comments_overview_open()
                             && !app.searching
@@ -918,23 +930,26 @@ fn run(
                             None
                         };
                         let search_enter = app.focus == Focus::Diff
+                            && !picker_open
                             && app.searching
                             && app.session_dialog.is_none()
                             && !app.comments_overview_open()
                             && key.code == KeyCode::Enter;
-                        let input_page =
-                            if app.session_dialog.is_some() || app.comments_overview_open() {
-                                ui::session_dialog_area(Rect::new(0, 0, size.width, size.height))
-                                    .height
-                                    .saturating_sub(5)
-                                    .max(1) as usize
-                            } else {
-                                page
-                            };
+                        let input_page = if picker_open {
+                            panes.revision_picker.height.max(1) as usize
+                        } else if app.session_dialog.is_some() || app.comments_overview_open() {
+                            ui::session_dialog_area(Rect::new(0, 0, size.width, size.height))
+                                .height
+                                .saturating_sub(5)
+                                .max(1) as usize
+                        } else {
+                            page
+                        };
                         app.handle_key(key, input_page, diff.lines.len(), size.width);
                         force_save |= key.code == KeyCode::Char(' ')
                             && app.session_dialog.is_none()
                             && app.revision_dialog.is_none()
+                            && !picker_open
                             && app.restore.is_none()
                             && !app.comment_editor_active()
                             && !app.comments_overview_open();
@@ -951,6 +966,7 @@ fn run(
                 Event::Resize(_, _) => {
                     redraw = true;
                 }
+                Event::Paste(_) if app.revision_picker_open() => {}
                 Event::Paste(text) => {
                     if let Some(dialog) = &mut app.revision_dialog {
                         dialog.paste(&text);
@@ -1193,8 +1209,12 @@ fn run(
             };
             redraw = true;
         }
+        let mut reload_picker = false;
+        let mut picked_file = None;
         if let Some(reply) = gitlab_worker.take_finished() {
             app.network_busy = false;
+            picked_file = app.reset_picked_diff();
+            reload_picker = true;
             let previous_preview: Vec<_> = app.preview_changes().cloned().collect();
             *saved = reply.saved;
             app.review = saved.review.clone();
@@ -1273,6 +1293,10 @@ fn run(
         for result in refreshed {
             match result.snapshot {
                 Ok((comparison, changes)) => {
+                    if picked_file.is_none() {
+                        picked_file = app.reset_picked_diff();
+                    }
+                    reload_picker = true;
                     app.clear_revision_filter();
                     let previous_preview: Vec<_> = app.preview_changes().cloned().collect();
                     let invalidated = app.review.reconcile(comparison, changes);
@@ -1338,6 +1362,13 @@ fn run(
                 },
                 Err(error) => format!("Restore: {error}"),
             };
+            redraw = true;
+        }
+        if app.update_revision_picker(repo, reload_picker, picked_file.as_deref())
+            || picked_file.is_some()
+        {
+            request_id = worker.cancel();
+            requested = None;
             redraw = true;
         }
         force_save |= std::mem::take(&mut app.comments_changed);

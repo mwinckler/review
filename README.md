@@ -139,7 +139,8 @@ Added and removed line counts appear at the right edge of the header in green
 and red: `+12 -3 · +120 -45 total · +30 -8 tests`. The first pair covers the
 highlighted file or folder; folder counts include all changed descendants,
 including viewed files and files hidden by filters or collapsed folders. The
-`total` pair covers the full comparison. The `tests` pair totals changed files in
+`total` pair covers the full comparison or the revisions chosen in the picker.
+The `tests` pair totals changed files in
 directories named `test`, `tests`, `spec`, or `specs`, or with `.test.` or `.spec.`
 in the filename. All counts follow the pinned snapshots when resuming or refreshing.
 
@@ -163,6 +164,20 @@ scrolling. Each revision includes the first line of its commit message, such as
 `Only showing changes from oly (Frobnicated the foobazinator)`. Ranges show the
 message for each endpoint. Press `Esc` or select another file to restore the full
 comparison.
+
+Press `V` to pick revisions from the entire comparison. The picker opens above
+the file tree and diff and shows up to five revisions at a time, oldest first.
+For example, if `B` is followed by `C`, `D`, `E`, and `@`, then `review B..`
+lists `C`, `D`, `E`, and `@`. The `@` row represents Jujutsu's working copy or
+Git's working tree when using `--working-tree`.
+
+Move with `j` / `k` or the arrow keys, and press `Space` to toggle any revision.
+The file tree and diff update as you toggle. If several selected revisions touch
+the same file, its diff shows separate sections for each revision, compared with
+its first parent. Press `Enter` to keep the selection and return to the panes,
+`a` to show the full comparison, or `Esc` to cancel changes made since opening
+the picker. After closing it, press `Esc` to return to the full comparison before
+marking files viewed or restoring them.
 
 Jujutsu and Git commit reviews check the selected revisions about once per
 second. Git `--working-tree` watches for filesystem changes, groups bursts of
@@ -461,6 +476,7 @@ Repository content and persistent editor snapshots are preserved.
 | `Space` | Toggle viewed status. In a folder diff, marking viewed collapses the file and advances to the next heading. |
 | `,` / `.` | Select the previous/next revision that changed the file. |
 | `Shift-,` / `Shift-.` (`<` / `>`) | Extend the selected revision range. |
+| `V` | Pick revisions from the entire comparison. |
 | `]f` / `[f` | Next/previous file, expanding its parents |
 | `Shift-n` / `Shift-p` | Move the diff cursor to the next or previous file heading in a folder preview. |
 | `]u` / `[u` | Next/previous unviewed file |
@@ -814,7 +830,7 @@ Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `la
 `toggle_unviewed`, `toggle_inline`, `increase_diff_context`,
 `decrease_diff_context`, `increase_diff_context_by_ten`,
 `decrease_diff_context_by_ten`, `toggle_fullscreen`, `search`, `flash`,
-`manage_sessions`, `edit_revisions`,
+`manage_sessions`, `edit_revisions`, `pick_revisions`,
 `next_match`, `previous_match`, `refresh`, `clear_filters`, `help`, `quit`.
 
 ## Development

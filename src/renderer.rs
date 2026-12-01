@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     command,
     hunks::{self, Hunk, HunkFormat, SourceLine},
+    revision_picker::PickedFile,
     ui::{change_heading, display_path},
     vcs::{Change, Comparison, Repository, Revision},
 };
@@ -343,6 +344,7 @@ struct Job {
     changes: Vec<Change>,
     options: RenderOptions,
     revisions: Option<(Revision, Revision)>,
+    picked: Vec<PickedFile>,
 }
 
 #[derive(Clone)]
@@ -725,6 +727,55 @@ fn render_job(
     cache: &mut FileCache,
 ) -> Result<RenderResult> {
     let started = Instant::now();
+    if let Some(first) = job.picked.first() {
+        let render = |file: &PickedFile, cache: &mut FileCache| {
+            cached_file(
+                config,
+                job,
+                &file.snapshot,
+                &file.change,
+                started,
+                generation,
+                cache,
+            )
+        };
+        let file = if job.picked.len() == 1 {
+            render(first, cache)?
+        } else {
+            let mut text = Text::default();
+            let mut size = 0;
+            for section in &job.picked {
+                let file = render(section, cache)?;
+                size += file.text_size + section.heading.len();
+                ensure!(
+                    size <= MAX_OUTPUT_BYTES as usize,
+                    "renderer output exceeded 16 MiB"
+                );
+                if !text.lines.is_empty() {
+                    text.lines.push(Line::default());
+                }
+                text.lines.push(Line::styled(
+                    display_path(&section.heading),
+                    heading_style(),
+                ));
+                text.lines.extend_from_slice(&file.text.lines);
+            }
+            Arc::new(FileDiff {
+                width: text.width(),
+                text_size: text_size(&text),
+                text,
+                heading: None,
+                hunks: Vec::new(),
+                source_lines: Vec::new(),
+                context: job.options.context,
+            })
+        };
+        return Ok(RenderResult {
+            id: job.id,
+            files: Ok(BTreeMap::from([(first.change.path.clone(), file)])),
+            revision_preview: None,
+        });
+    }
     let revision_preview = if let Some((first, last)) = &job.revisions {
         let comparison = job.repo.revision_comparison(first, last)?;
         let changes: Vec<_> = job
@@ -750,46 +801,7 @@ fn render_job(
     let mut size = 0;
     let mut files = BTreeMap::new();
     for change in changes {
-        ensure!(
-            generation.load(Ordering::Relaxed) == job.id,
-            "render cancelled"
-        );
-        let options = job.options;
-        let key = (change.fingerprint(), options);
-        let file = if let Some(index) = cache.iter().position(|entry| entry.0 == key) {
-            let entry = cache.remove(index).expect("cache index exists");
-            let file = Arc::clone(&entry.1);
-            cache.push_back(entry);
-            file
-        } else {
-            let file = Arc::new(
-                render_file(
-                    config, job, comparison, change, options, started, generation,
-                )
-                .with_context(|| format!("rendering {}", display_path(&change.path)))?,
-            );
-            let size = file.text_size
-                + key.0.len()
-                + std::mem::size_of::<FileDiff>()
-                + file
-                    .hunks
-                    .iter()
-                    .map(|hunk| std::mem::size_of_val(hunk) + hunk.location.path.len())
-                    .sum::<usize>()
-                + file
-                    .source_lines
-                    .iter()
-                    .map(|line| std::mem::size_of_val(line) + line.location.path.len())
-                    .sum::<usize>();
-            if size <= MAX_CACHE_BYTES {
-                cache.push_back((key, Arc::clone(&file), size));
-                let mut bytes: usize = cache.iter().map(|entry| entry.2).sum();
-                while bytes > MAX_CACHE_BYTES || cache.len() > 256 {
-                    bytes -= cache.pop_front().expect("cache contains bytes").2;
-                }
-            }
-            file
-        };
+        let file = cached_file(config, job, comparison, change, started, generation, cache)?;
         size += file.text_size;
         ensure!(
             !job.directory || size <= MAX_OUTPUT_BYTES as usize,
@@ -805,6 +817,61 @@ fn render_job(
         files: Ok(files),
         revision_preview,
     })
+}
+
+fn cached_file(
+    config: &RendererConfig,
+    job: &Job,
+    comparison: &Comparison,
+    change: &Change,
+    started: Instant,
+    generation: &AtomicU64,
+    cache: &mut FileCache,
+) -> Result<Arc<FileDiff>> {
+    ensure!(
+        generation.load(Ordering::Relaxed) == job.id,
+        "render cancelled"
+    );
+    let key = (change.fingerprint(), job.options);
+    if let Some(index) = cache.iter().position(|entry| entry.0 == key) {
+        let entry = cache.remove(index).expect("cache index exists");
+        let file = Arc::clone(&entry.1);
+        cache.push_back(entry);
+        return Ok(file);
+    }
+    let file = Arc::new(
+        render_file(
+            config,
+            job,
+            comparison,
+            change,
+            job.options,
+            started,
+            generation,
+        )
+        .with_context(|| format!("rendering {}", display_path(&change.path)))?,
+    );
+    let size = file.text_size
+        + key.0.len()
+        + std::mem::size_of::<FileDiff>()
+        + file
+            .hunks
+            .iter()
+            .map(|hunk| std::mem::size_of_val(hunk) + hunk.location.path.len())
+            .sum::<usize>()
+        + file
+            .source_lines
+            .iter()
+            .map(|line| std::mem::size_of_val(line) + line.location.path.len())
+            .sum::<usize>();
+    if size <= MAX_CACHE_BYTES {
+        cache.push_back((key, Arc::clone(&file), size));
+        let mut bytes: usize = cache.iter().map(|entry| entry.2).sum();
+        while bytes > MAX_CACHE_BYTES || cache.len() > 256 {
+            bytes -= cache.pop_front().expect("cache contains bytes").2;
+        }
+    }
+    Ok(file)
 }
 
 pub struct RenderResult {
@@ -910,6 +977,24 @@ impl RenderWorker {
         )
     }
 
+    pub(crate) fn request_picked_file(
+        &self,
+        repo: &Repository,
+        files: &[PickedFile],
+        options: RenderOptions,
+    ) -> u64 {
+        self.submit(Job {
+            id: 0,
+            repo: repo.clone(),
+            comparison: Arc::clone(&files[0].snapshot),
+            directory: false,
+            changes: Vec::new(),
+            options,
+            revisions: None,
+            picked: files.to_vec(),
+        })
+    }
+
     fn request_comparison(
         &self,
         repo: &Repository,
@@ -919,16 +1004,21 @@ impl RenderWorker {
         options: RenderOptions,
         revisions: Option<(Revision, Revision)>,
     ) -> u64 {
-        let id = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let job = Job {
-            id,
+        self.submit(Job {
+            id: 0,
             repo: repo.clone(),
             comparison,
             directory,
             changes,
             options,
             revisions,
-        };
+            picked: Vec::new(),
+        })
+    }
+
+    fn submit(&self, mut job: Job) -> u64 {
+        let id = self.cancel();
+        job.id = id;
         let _ = self.sender.as_ref().expect("worker is running").send(job);
         id
     }

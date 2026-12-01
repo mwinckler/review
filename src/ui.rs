@@ -5,6 +5,7 @@ use crate::{
     gitlab_comments::CommentEntry,
     gitlab_ui, markdown,
     restore::RestoreState,
+    revision_picker::MAX_ROWS,
     session_dialog::SessionDialog,
     state::Review,
     tree,
@@ -27,6 +28,7 @@ use std::cell::RefCell;
 pub struct Panes {
     mr_header: Rect,
     header: Rect,
+    pub revision_picker: Rect,
     pub tree: Rect,
     pub diff: Rect,
     pub comments: Rect,
@@ -34,14 +36,27 @@ pub struct Panes {
 }
 
 pub fn panes(area: Rect, app: &App) -> Panes {
-    let [mr_header, header, body, footer] = Layout::vertical([
-        Constraint::Length(u16::from(app.review.gitlab.is_some())),
+    let mr_height = u16::from(app.review.gitlab.is_some());
+    let picker_height = app
+        .revision_picker
+        .as_ref()
+        .filter(|picker| picker.is_open())
+        .map_or(0, |picker| picker.entries.len().clamp(1, MAX_ROWS) as u16)
+        .min(area.height.saturating_sub(mr_height + 5));
+    let [mr_header, header, revision_picker, body, footer] = Layout::vertical([
+        Constraint::Length(mr_height),
         Constraint::Length(1),
+        Constraint::Length(picker_height),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
     .areas(area);
-    let (tree, diff, comments) = if app.review.view.fullscreen {
+    let picking = app.revision_picker_open();
+    let (tree, diff, comments) = if picking && area.width < 55 {
+        let [tree, diff] =
+            Layout::horizontal([Constraint::Percentage(35), Constraint::Min(0)]).areas(body);
+        (tree, diff, Rect::default())
+    } else if app.review.view.fullscreen && !picking {
         (Rect::default(), body, Rect::default())
     } else if area.width < 55 {
         match app.focus {
@@ -49,7 +64,9 @@ pub fn panes(area: Rect, app: &App) -> Panes {
             Focus::Diff => (Rect::default(), body, Rect::default()),
             Focus::Comments => (Rect::default(), Rect::default(), body),
         }
-    } else if app.review.view.comments_visible && (area.width >= 80 || app.focus != Focus::Tree) {
+    } else if app.review.view.comments_visible
+        && (area.width >= 80 || (!picking && app.focus != Focus::Tree))
+    {
         let tree_width = if area.width >= 80 {
             app.review.view.tree_width(area.width).min(area.width - 48)
         } else {
@@ -78,6 +95,7 @@ pub fn panes(area: Rect, app: &App) -> Panes {
     Panes {
         mr_header,
         header,
+        revision_picker,
         tree,
         diff,
         comments,
@@ -236,7 +254,14 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         .comment_entries()
         .map(|comment| (comment, comment.target(&app.review)))
         .collect();
-    let viewed = app.review.viewed.len();
+    let viewed = if app.has_picked_diff() {
+        app.changes()
+            .iter()
+            .filter(|change| app.review.is_viewed(change))
+            .count()
+    } else {
+        app.review.viewed.len()
+    };
     let comparison = &app.review.comparison;
     if let Some(gitlab) = &app.review.gitlab {
         let mr = &gitlab.merge_request;
@@ -275,18 +300,30 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             Style::default().fg(Color::Magenta),
         ),
     ]);
-    let selected_counts = comparison.file_line_counts.as_ref().and_then(|files| {
+    let file_counts = app
+        .picked_diff
+        .as_ref()
+        .map(|diff| &diff.counts)
+        .or(comparison.file_line_counts.as_ref());
+    let selected_counts = file_counts.and_then(|files| {
         app.preview_changes()
             .map(|change| files.get(&change.path).copied())
             .sum()
     });
     let mut selected_counts = Line::from(line_count_spans(selected_counts));
     selected_counts.spans.push(Span::raw(" · "));
-    let mut counts = line_count_spans(comparison.line_counts);
+    let total_counts = app
+        .picked_diff
+        .as_ref()
+        .map(|diff| diff.counts.values().copied().sum())
+        .or(comparison.line_counts);
+    let mut counts = line_count_spans(total_counts);
     counts.push(Span::raw(" total"));
     let total_end = counts.len();
     counts.push(Span::raw(" · "));
-    counts.extend(line_count_spans(app.review.test_line_counts()));
+    counts.extend(line_count_spans(
+        app.review.test_line_counts_for(app.changes(), file_counts),
+    ));
     counts.push(Span::raw(" tests"));
     let mut counts = Line::from(counts);
     if counts.width() > panes.header.width as usize {
@@ -320,7 +357,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         comparison.head_change_id.as_deref(),
     );
     let progress = Span::styled(
-        format!("Viewed {viewed}/{}", app.review.changes.len()),
+        format!("Viewed {viewed}/{}", app.changes().len()),
         Style::default().fg(Color::Green),
     );
     let available = (info_area.width as usize).saturating_sub(
@@ -341,6 +378,42 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         Paragraph::new(counts).alignment(Alignment::Right),
         counts_area,
     );
+    if let Some(picker) = &app.revision_picker
+        && panes.revision_picker.height > 0
+    {
+        let lines: Vec<_> = if picker.entries.is_empty() {
+            vec![Line::from(" This comparison has no revisions to pick.")]
+        } else {
+            tree::visible_range(
+                picker.entries.len(),
+                picker.cursor,
+                panes.revision_picker.height as usize,
+            )
+            .map(|index| {
+                let entry = &picker.entries[index];
+                let cursor = if index == picker.cursor { '›' } else { ' ' };
+                let mark = if picker.is_selected(entry) { 'x' } else { ' ' };
+                let line = Line::from(vec![
+                    Span::styled(
+                        format!(" {cursor} [{mark}] {}  ", entry.label),
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::raw(display_path(&entry.title)),
+                ]);
+                if index == picker.cursor {
+                    line.style(
+                        Style::default()
+                            .bg(Color::Rgb(35, 45, 60))
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    line
+                }
+            })
+            .collect()
+        };
+        frame.render_widget(Paragraph::new(lines), panes.revision_picker);
+    }
     if panes.tree.width > 0 {
         let height = panes.tree.height.saturating_sub(2) as usize;
         let visible = tree::visible_range(app.rows.len(), app.selection, height);
@@ -392,7 +465,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 ];
                 if let Some(index) = row.file {
                     spans.push(Span::styled(
-                        format!("  {}", app.review.changes[index].status),
+                        format!("  {}", app.changes()[index].status),
                         Style::default().fg(Color::Yellow),
                     ));
                 } else {
@@ -504,7 +577,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     }
     if panes.diff.width > 0 {
         let (title, metadata) = if let Some(index) = app.active {
-            let change = &app.review.changes[index];
+            let change = &app.changes()[index];
             let (title, metadata) = change_heading(change);
             let mut title = Line::raw(title);
             let ids = app.revision_ids();
@@ -742,7 +815,24 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         }
         message
     };
-    let footer = if matches!(
+    let footer = if let Some(picker) = &app.revision_picker
+        && picker.is_open()
+    {
+        let count = if picker.count() == 0 {
+            "Full comparison".into()
+        } else {
+            format!("{} selected", picker.count())
+        };
+        format!(
+            "Revisions {}/{} · {count} · j/k move · Space toggle · a reset · Enter keep · Esc cancel",
+            if picker.entries.is_empty() {
+                0
+            } else {
+                picker.cursor + 1
+            },
+            picker.entries.len()
+        )
+    } else if matches!(
         app.restore,
         Some(RestoreState::Apply(_) | RestoreState::Applying)
     ) {
@@ -778,6 +868,13 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         format!("/{}▏", display_path(value))
     } else if !app.message.is_empty() {
         message_with_update()
+    } else if let Some(picker) = &app.revision_picker
+        && app.has_picked_diff()
+    {
+        format!(
+            "{} selected · V pick revisions · Esc full comparison",
+            picker.count()
+        )
     } else if let Some(selection) = &app.line_selection {
         let target = selection.target();
         let (range, movement, cancel) = if selection.extending {
@@ -801,7 +898,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         )
     } else {
         update_notice().unwrap_or_else(|| {
-            "Press Space to mark viewed, t for threads, c to comment, or ? for help.".into()
+            "Space mark viewed · V pick revisions · t threads · c comment · ? help".into()
         })
     };
     frame.render_widget(
@@ -834,6 +931,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             "Space            Mark viewed and advance, or unmark and expand a file.\n",
             ", / .            Select the previous/next file revision.\n",
             "< / >            Extend the selected revision range.\n",
+            "V                Pick revisions across the whole comparison.\n",
             "]f / [f          Next/previous file\n",
             "]u / [u          Next/previous unviewed file\n",
             "]h / [h          Select next/previous diff hunk\n",
