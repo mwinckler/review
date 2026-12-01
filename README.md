@@ -850,12 +850,33 @@ previews, key aliases, and terminal restoration.
 
 Set the new version in `Cargo.toml` and `Cargo.lock` and put the release commit
 on `master`. The publisher requires Python 3.11 or newer, Jujutsu with tag push
-support, and an authenticated GitHub CLI (`gh`). Push `master` to `origin` before
-publishing. For the first release, pass the curated Markdown notes:
+support, and GitHub CLI (`gh`). Push `master` to `origin` before publishing.
+
+For token-based authentication, create a fine-grained GitHub token scoped to
+`mwinckler/review` with **Contents: Read and write**. On Linux, store it in your
+keychain by pasting it at the `Password:` prompt:
 
 ```sh
-scripts/publish-release.py 0.10.0 --notes-file release-notes/v0.10.0.md --dry-run
-scripts/publish-release.py 0.10.0 --notes-file release-notes/v0.10.0.md
+secret-tool store --label='GitHub release token for mwinckler/review' \
+  host github.com repository mwinckler/review purpose releases
+```
+
+Load the token into `GH_TOKEN` and verify authentication before publishing:
+
+```sh
+GH_TOKEN="$(secret-tool lookup host github.com repository mwinckler/review purpose releases)" &&
+  [ -n "$GH_TOKEN" ] &&
+  export GH_TOKEN &&
+  gh auth status --hostname github.com --active
+```
+
+For the first release, write curated Markdown notes using
+[`release-notes/v0.10.0.md`](release-notes/v0.10.0.md) as a template. Substitute
+the version on `master` for `X.Y.Z`:
+
+```sh
+scripts/publish-release.py X.Y.Z --notes-file release-notes/vX.Y.Z.md --dry-run
+scripts/publish-release.py X.Y.Z --notes-file release-notes/vX.Y.Z.md
 ```
 
 The script pushes the `vX.Y.Z` tag and creates its GitHub Release. For subsequent
@@ -863,3 +884,4 @@ releases, omit `--notes-file` to generate notes from the commit summaries since
 the previous stable tag. Run `--dry-run` to preview the notes using the locally
 known upstream tags. If GitHub Release creation fails after the tag is pushed,
 rerun the same command while `master` still points to that release commit.
+Run `unset GH_TOKEN` when you finish publishing.
