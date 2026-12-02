@@ -121,21 +121,67 @@ fn choose_install_method(version: &Version) -> Result<Option<InstallMethod>> {
 
 fn install_source(root: &Path, latest: &Version) -> Result<()> {
     let directory = tempfile::tempdir().context("creating a directory for the Cargo update")?;
-    let mut cargo = Command::new("cargo");
-    cargo
+    let tag = format!("v{latest}");
+    let use_mise = command::require("mise", directory.path(), None).is_ok();
+    let mut install = if use_mise {
+        checkout_release(directory.path(), &tag)?;
+        let mut mise = Command::new("mise");
+        mise.args(["exec", "--", "cargo"]);
+        mise
+    } else {
+        Command::new("cargo")
+    };
+    install
         .current_dir(directory.path())
         .args(["install", "--locked", "--root"])
-        .arg(root)
-        .args(["--git", UPSTREAM, "--tag", &format!("v{latest}"), "review"]);
+        .arg(root);
+    if use_mise {
+        install.args(["--path", "."]);
+    } else {
+        install.args(["--git", UPSTREAM, "--tag", &tag, "review"]);
+    }
     // Cargo still records the last source installation after a binary update.
     if RELEASE_BINARY {
-        cargo.arg("--force");
+        install.arg("--force");
     }
-    let status = command::launch(&mut cargo, None, Command::status)?;
+    let status = command::launch(&mut install, None, Command::status)?;
+    let launcher = if use_mise { "mise" } else { "Cargo" };
     ensure!(
         status.success(),
-        "Cargo could not update Review ({status})."
+        "{launcher} could not update Review ({status})."
     );
+    Ok(())
+}
+
+fn checkout_release(directory: &Path, tag: &str) -> Result<()> {
+    let reference = format!("refs/tags/{tag}");
+    for args in [
+        ["init", "--quiet", "--template="].as_slice(),
+        [
+            "fetch",
+            "--quiet",
+            "--depth=1",
+            "--no-tags",
+            "--no-recurse-submodules",
+            UPSTREAM,
+            &reference,
+        ]
+        .as_slice(),
+        ["checkout", "--quiet", "--detach", "FETCH_HEAD"].as_slice(),
+    ] {
+        let status = command::launch(
+            upstream_git(directory)
+                .args(["-c", "core.hooksPath=.git/no-hooks"])
+                .args(args),
+            None,
+            Command::status,
+        )?;
+        ensure!(
+            status.success(),
+            "Could not check out Review {tag}: git {} exited with {status}.",
+            args[0]
+        );
+    }
     Ok(())
 }
 
@@ -302,14 +348,28 @@ fn is_newer(version: &Version) -> bool {
     version.cmp_precedence(&current).is_gt()
 }
 
+fn upstream_git(directory: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(directory);
+    for variable in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_SHALLOW_FILE",
+    ] {
+        git.env_remove(variable);
+    }
+    git
+}
+
 fn latest_release(cancelled: &impl Fn() -> bool) -> Result<Option<Version>> {
     let directory = tempfile::tempdir().context("creating a directory for the release check")?;
     let output = command::output_with_timeout(
-        Command::new("git")
-            .current_dir(directory.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_COMMON_DIR")
+        upstream_git(directory.path())
             .env_remove("GIT_ASKPASS")
             .env_remove("SSH_ASKPASS")
             .env("GIT_TERMINAL_PROMPT", "0")

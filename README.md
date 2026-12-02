@@ -5,7 +5,12 @@ tree, read syntax-aware diffs from [Difftastic](https://difftastic.wilfred.me.uk
 mark files viewed, and pick up where you left off.
 
 This is totally vibe-coded. Use at your own risk. Also, most of this README is
-clankerspeak and not worth reading.
+clankerspeak and not worth reading. If you've already got
+[mise](https://mise.jdx.dev/) then just clone this repo and run `mise install
+&& mise exec -- cargo install --locked --path .`
+
+Or you can download a Linux binary from the
+[Releases](https://github.com/mwinckler/review/releases) page.
 
 ![The demo opens Review with `review master..pace`, toggles the heatmap with `T`, saves a line comment, resumes the review, and scrolls through All changes while marking files viewed.](./review-demo.webp)
 
@@ -39,7 +44,7 @@ review update --check  # Compare the installed version with the latest stable re
 review update --notes  # Read the latest stable release notes without installing it.
 review update          # Choose a prebuilt binary or build from source when both are available.
 review update --binary # Install the verified prebuilt binary without prompting.
-review update --source # Build and install with Cargo without prompting.
+review update --source # Build and install from source without prompting.
 ```
 
 Run these commands from any directory. Updates come from stable `vX.Y.Z` tags
@@ -48,7 +53,8 @@ require Git. On x86-64 Linux, `review update` offers the statically linked binar
 when the release has one and `curl` is available. It checks the download against
 GitHub's SHA-256 digest and confirms that the binary runs before replacing the
 installed copy. With no compatible asset or no interactive terminal, it defaults
-to the source build, which requires Cargo and a compatible Rust toolchain.
+to building from source. Source updates use mise with the tagged release's
+tool configuration when mise is available, and use Cargo from `PATH` otherwise.
 
 Both methods use the existing Cargo install root, including a custom `--root`.
 `review --version` reports the installed version; Cargo's installation record
