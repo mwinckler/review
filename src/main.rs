@@ -461,7 +461,7 @@ fn main() -> Result<()> {
         .iter()
         .map(|(key, action)| format!("{key}: {action}"))
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join("\n");
     let worker = RenderWorker::new(config.renderer.clone());
     let editor = EditorWorker::new(config.editor.clone(), store.directory.join("snapshots"));
     let mut gitlab_worker = GitLabWorker::default();
@@ -670,7 +670,8 @@ fn run(
             .is_some_and(|dialog| dialog.pending)
     {
         let size = terminal.size()?;
-        let panes = ui::panes(Rect::new(0, 0, size.width, size.height), app);
+        let area = Rect::new(0, 0, size.width, size.height);
+        let panes = ui::panes(area, app);
         let diff_viewport_width = panes.diff.width.saturating_sub(2);
         let width = if panes.diff.width > 0 {
             diff_viewport_width
@@ -678,11 +679,13 @@ fn run(
             size.width.saturating_sub(2)
         }
         .max(1);
-        let diff_page = panes
+        let pane_height = panes
             .diff
             .height
             .max(panes.tree.height)
-            .max(panes.comments.height)
+            .max(panes.comments.height);
+        let tree_page = pane_height.saturating_sub(2).max(1) as usize;
+        let diff_page = pane_height
             .saturating_sub(2 + u16::from(app.revisions.is_some()))
             .max(1) as usize;
         let page = if app.focus == Focus::Tree {
@@ -954,13 +957,20 @@ fn run(
                             && app.session_dialog.is_none()
                             && !app.comments_overview_open()
                             && key.code == KeyCode::Enter;
-                        let input_page = if picker_open {
+                        let input_page = if app.help {
+                            ui::help_area(area).height.saturating_sub(2).max(1) as usize
+                        } else if picker_open {
                             panes.revision_picker.height.max(1) as usize
                         } else if app.session_dialog.is_some() || app.comments_overview_open() {
-                            ui::session_dialog_area(Rect::new(0, 0, size.width, size.height))
+                            ui::session_dialog_area(area)
                                 .height
                                 .saturating_sub(5)
                                 .max(1) as usize
+                        } else if matches!(
+                            (key.code, key.modifiers),
+                            (KeyCode::PageDown | KeyCode::PageUp, KeyModifiers::ALT)
+                        ) {
+                            tree_page
                         } else {
                             page
                         };

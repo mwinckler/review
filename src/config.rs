@@ -161,6 +161,8 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "last" => &["G"],
         "page_down" => &["Ctrl-f"],
         "page_up" => &["Ctrl-b"],
+        "page_tree_down" => &["Alt-PageDown"],
+        "page_tree_up" => &["Alt-PageUp"],
         "half_page_down" => &["Ctrl-d"],
         "half_page_up" => &["Ctrl-u"],
         "next_file" => &["]", "f"],

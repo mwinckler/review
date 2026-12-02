@@ -472,12 +472,16 @@ Repository content and persistent editor snapshots are preserved.
 
 ## Keyboard controls
 
+Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
+`PageUp` / `PageDown` to move a page, and `Esc` to close it.
+
 | Keys | Action |
 |---|---|
 | `j` / `k`, up/down arrows | Move in the tree, move the diff cursor, or select a comment thread. |
 | `Shift-j` / `Shift-k` | Scroll the diff down/up by one line from any pane, keeping pane focus. |
 | `Ctrl-e` / `Ctrl-y` | Scroll the diff down/up by one line without moving the cursor. |
 | `Ctrl-n` / `Ctrl-p` | Next/previous visible tree row, keeping pane focus and layout |
+| `Alt-PageDown` / `Alt-PageUp` | Move the tree selection a full page while keeping pane focus and layout. |
 | `h` / `l` | Collapse or expand directories, or choose the old or new side of the diff. |
 | `Shift-h` / `Shift-l` | Scroll the diff horizontally. |
 | `Enter` | Toggle a directory, focus a file's diff, collapse a line range, or read a comment thread. |
@@ -838,7 +842,7 @@ you can also bind `increase_diff_context_by_ten` to a key of your choice.
 The quit shortcuts take precedence over key aliases.
 
 Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `last`,
-`page_down`, `page_up`, `half_page_down`, `half_page_up`, `next_file`,
+`page_down`, `page_up`, `page_tree_down`, `page_tree_up`, `half_page_down`, `half_page_up`, `next_file`,
 `previous_file`, `next_unviewed`, `previous_unviewed`, `next_hunk`, `previous_hunk`,
 `open_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
 `manage_comments`, `toggle_comments`, `submit_review`, `toggle_viewed`,

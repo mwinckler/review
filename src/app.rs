@@ -103,6 +103,7 @@ pub struct App {
     pub focus: Focus,
     pub active: Option<usize>,
     pub help: bool,
+    pub(crate) help_scroll: u16,
     pub quit: bool,
     pub refresh: bool,
     pub message: String,
@@ -169,6 +170,7 @@ impl App {
             focus,
             active: None,
             help: false,
+            help_scroll: 0,
             quit: false,
             refresh: false,
             message: String::new(),
@@ -896,6 +898,10 @@ impl App {
         diff_lines: usize,
         terminal_width: u16,
     ) {
+        if self.help && !Self::is_quit_key(key) && !self.network_busy {
+            self.handle_help_key(key, page, terminal_width);
+            return;
+        }
         if !Self::is_quit_key(key)
             && !self.network_busy
             && let Some(picker) = &mut self.revision_picker
@@ -920,6 +926,32 @@ impl App {
         if !self.file_headings.is_empty() {
             self.remember_folder_top();
         }
+    }
+
+    fn handle_help_key(&mut self, key: KeyEvent, page: usize, terminal_width: u16) {
+        let max_scroll = crate::ui::help_scroll_limit(terminal_width, page, &self.bindings_help);
+        let scroll = self.help_scroll.min(max_scroll);
+        let page = u16::try_from(page).unwrap_or(u16::MAX);
+        self.help_scroll = match (key.code, key.modifiers) {
+            (KeyCode::Esc | KeyCode::Char('?'), _) => {
+                self.help = false;
+                0
+            }
+            (KeyCode::Down | KeyCode::Char('j'), KeyModifiers::NONE) => {
+                scroll.saturating_add(1).min(max_scroll)
+            }
+            (KeyCode::Up | KeyCode::Char('k'), KeyModifiers::NONE) => scroll.saturating_sub(1),
+            (KeyCode::PageDown, KeyModifiers::NONE)
+            | (KeyCode::Char('f'), KeyModifiers::CONTROL) => {
+                scroll.saturating_add(page).min(max_scroll)
+            }
+            (KeyCode::PageUp, KeyModifiers::NONE) | (KeyCode::Char('b'), KeyModifiers::CONTROL) => {
+                scroll.saturating_sub(page)
+            }
+            (KeyCode::Home, _) => 0,
+            (KeyCode::End, _) => max_scroll,
+            _ => scroll,
+        };
     }
 
     fn folder_navigation(&self) -> Option<(usize, Option<usize>)> {
@@ -1118,10 +1150,6 @@ impl App {
             return;
         }
         self.dirty = true;
-        if self.help {
-            self.help = false;
-            return;
-        }
         if self.searching {
             match key.code {
                 KeyCode::Enter => {
@@ -1171,6 +1199,17 @@ impl App {
             } else {
                 self.handle_comment_dialog(key, page);
             }
+            return;
+        }
+        if let (KeyCode::PageDown | KeyCode::PageUp, KeyModifiers::ALT) = (key.code, key.modifiers)
+        {
+            self.prefix = None;
+            let target = if key.code == KeyCode::PageDown {
+                self.selection.saturating_add(page)
+            } else {
+                self.selection.saturating_sub(page)
+            };
+            self.select(target);
             return;
         }
         let scroll = match (key.code, key.modifiers) {

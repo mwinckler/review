@@ -115,6 +115,128 @@ pub fn display_path(path: &str) -> String {
     displayed
 }
 
+const HELP_WIDTH: u16 = 74;
+
+pub fn help_area(screen: Rect) -> Rect {
+    let width = screen.width.min(HELP_WIDTH);
+    let height = screen.height.min(42);
+    Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+pub(crate) fn help_scroll_limit(terminal_width: u16, page: usize, bindings: &str) -> u16 {
+    let width = terminal_width.min(HELP_WIDTH).saturating_sub(2);
+    help_last_row(&keyboard_help(bindings), width, page)
+}
+
+fn help_last_row(help: &Paragraph<'_>, width: u16, page: usize) -> u16 {
+    u16::try_from(help.line_count(width).saturating_sub(page)).unwrap_or(u16::MAX)
+}
+
+fn keyboard_help(bindings: &str) -> Paragraph<'static> {
+    let sections: &[(&str, &[&str])] = &[
+        (
+            "Panes and navigation",
+            &[
+                "j/k, up/down     Move the selection or diff cursor.",
+                "Tab, Ctrl-h/j/k/l Move between panes.",
+                "Ctrl-arrows      Resize the active split.",
+                "gg / G           Jump to the first or last row.",
+                "Ctrl-f/b, PgDn/Up Move a full page in the focused pane.",
+                "Ctrl-n/p         Move one tree row from any pane.",
+                "Alt-PageDown/Up  Move a full tree page from any pane.",
+            ],
+        ),
+        (
+            "File tree",
+            &[
+                "h/l              Collapse or expand a folder.",
+                "Enter            Toggle a folder or focus a file's diff.",
+                "]f / [f          Jump to the next or previous file.",
+                "]u / [u          Jump to the next or previous unviewed file.",
+                "Space            Toggle viewed status and advance when marking viewed.",
+                "u / T            Toggle unviewed-only files or the tree heatmap.",
+                "s                Flash jump to a visible tree entry.",
+                "Y                Copy the selected file or folder's path.",
+            ],
+        ),
+        (
+            "Diff navigation and display",
+            &[
+                "Shift-j/k        Scroll the diff by one row from any pane.",
+                "Ctrl-e/y         Scroll one row without moving the diff cursor.",
+                "Ctrl-d/u         Scroll the diff by half a page.",
+                "Shift-h/l        Scroll the diff horizontally.",
+                "]h / [h          Select the next or previous hunk.",
+                "]Nh / [Nh        Select hunk number N.",
+                "Shift-n/p        Jump between files in a folder diff.",
+                "h/l              Choose the old or new side.",
+                "i / z            Toggle inline or full-width diff.",
+                "+/-, Shift-+/-   Change diff context by 1 or 10 lines.",
+                "/                Filter filenames or search diff text.",
+                "n / Alt-n        Jump to the next or previous match.",
+                "Esc              Clear filters.",
+            ],
+        ),
+        (
+            "Revisions and sessions",
+            &[
+                ", / .            Select the previous or next file revision.",
+                "< / >            Extend the selected revision range.",
+                "V                Pick revisions across the comparison.",
+                "B                Edit the base and head of a local review.",
+                "r                Refresh snapshots and keep matching progress.",
+                "S                Manage, rename, or forget saved reviews.",
+            ],
+        ),
+        (
+            "Comments and file actions",
+            &[
+                "v / Enter        Start or collapse a source line range.",
+                "c / C            Write a comment or browse all threads.",
+                "t                Toggle the source-aligned comments pane.",
+                "o / ]c / [c      Read a thread or jump to the next/previous thread.",
+                "R                Reply to the selected GitLab thread.",
+                "Alt-p            Preview and submit a GitLab review.",
+                "e                Open the selected file or diff line in the editor.",
+                "D                Restore the selected file or lines.",
+            ],
+        ),
+        (
+            "Help and quit",
+            &[
+                "?                Open or close this shortcut guide.",
+                "q / Ctrl-c       Save and quit. In a text input, use Ctrl-c.",
+            ],
+        ),
+    ];
+    let heading = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
+    let mut lines = Vec::new();
+    for (title, controls) in sections {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.push(Line::styled(*title, heading));
+        lines.extend(controls.iter().copied().map(Line::raw));
+    }
+    if !bindings.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::styled("Custom key aliases", heading));
+        lines.extend(
+            bindings
+                .lines()
+                .map(|binding| Line::raw(display_path(binding))),
+        );
+    }
+    Paragraph::new(lines).wrap(Wrap { trim: false })
+}
+
 pub fn change_heading(change: &Change) -> (String, String) {
     let path = if change.old_path != change.path {
         format!(
@@ -998,69 +1120,19 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     }
     crate::thread::draw(frame, app, panes.comments, panes.footer);
     if app.help {
-        let width = frame.area().width.min(74);
-        let height = frame.area().height.min(39);
-        let area = Rect::new(
-            frame.area().x + (frame.area().width - width) / 2,
-            frame.area().y + (frame.area().height - height) / 2,
-            width,
-            height,
-        );
+        let area = help_area(frame.area());
+        let block = Block::bordered()
+            .title(" Keyboard controls ")
+            .title_bottom(" j/k scroll · PgUp/PgDn page · Esc close ")
+            .border_style(Style::default().fg(Color::Cyan));
+        let inner = block.inner(area);
         frame.render_widget(Clear, area);
-        let mut text = String::from(concat!(
-            "j/k, up/down     Move the selection or diff cursor.\n",
-            "Shift-j/k        Scroll the diff by one line from any pane.\n",
-            "Ctrl-e/y         Scroll the diff down/up without moving the cursor.\n",
-            "Ctrl-n/p         Select the next/previous tree row from any pane.\n",
-            "h/l              Collapse/expand a directory or choose the diff side.\n",
-            "Shift-h/l        Scroll the diff horizontally.\n",
-            "Tab, Ctrl-h/j/k/l Move between panes.\n",
-            "Ctrl-arrows      Resize the active split.\n",
-            "gg / G           First/last row or page\n",
-            "Ctrl-d/u         Scroll the diff by half a page from either pane.\n",
-            "Ctrl-f/b         Scroll the focused pane by a full page.\n",
-            "Space            Mark viewed and advance, or unmark and expand a file.\n",
-            ", / .            Select the previous/next file revision.\n",
-            "< / >            Extend the selected revision range.\n",
-            "V                Pick revisions across the whole comparison.\n",
-            "]f / [f          Next/previous file\n",
-            "]u / [u          Next/previous unviewed file\n",
-            "]h / [h          Select next/previous diff hunk\n",
-            "]Nh / [Nh        Select hunk number N (1-based)\n",
-            "e                Open the selected diff line or file in the editor.\n",
-            "Y                Copy selected file/folder's full path\n",
-            "D                Restore the selected file or lines.\n",
-            "Enter            Focus a file's diff or collapse a line range.\n",
-            "c / v / C        Comment / select line range / comments\n",
-            "t                Toggle the source-aligned comments pane.\n",
-            "o / ]c / [c      Expand thread / next/previous thread\n",
-            "Alt-p            Preview and submit a GitLab review.\n",
-            "/                Filter filenames / search diff\n",
-            "s                Flash jump in the tree from either pane\n",
-            "S                Manage / rename / forget review sessions\n",
-            "B                Edit the base and head of a local review.\n",
-            "n / Alt-n        Go to the next or previous search match.\n",
-            "Shift-n/p        Go to the next or previous file in a folder diff.\n",
-            "u / T            Toggle unviewed-only files or the tree heatmap.\n",
-            "i / z            Toggle inline / full-width diff\n",
-            "+/-, Shift-+/-   Change this file's diff context by 1 or 10 lines.\n",
-            "r                Refresh revisions, keep matching progress\n",
-            "Esc              Clear filters\n",
-            "q / Ctrl-c       Save and quit; q stays in a focused input.\n",
-        ));
-        if !app.bindings_help.is_empty() {
-            text.push_str(&format!("\nCustom: {}\n", display_path(&app.bindings_help)));
-        }
-        text.push_str("\nPress Esc to close.");
-        frame.render_widget(
-            Paragraph::new(text).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(" Keyboard controls ")
-                    .border_style(Style::default().fg(Color::Cyan)),
-            ),
-            area,
-        );
+        frame.render_widget(block, area);
+        let help = keyboard_help(&app.bindings_help);
+        let scroll = app
+            .help_scroll
+            .min(help_last_row(&help, inner.width, inner.height as usize));
+        frame.render_widget(help.scroll((scroll, 0)), inner);
     }
     if let Some(dialog) = &app.session_dialog {
         draw_session_dialog(frame, dialog);
