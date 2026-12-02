@@ -93,6 +93,7 @@ impl SavedSession {
 pub struct SessionStore {
     pub directory: PathBuf,
     repository: Repository,
+    tree_heatmap_path: PathBuf,
 }
 
 pub struct SessionLock {
@@ -102,17 +103,28 @@ pub struct SessionLock {
 
 impl SessionStore {
     pub fn new(directory: &Path, repo: &Repository) -> Result<Self> {
+        let tree_heatmap_path = directory.join("tree-heatmap.json");
         let directory = repository_directory(directory, &repo.root, repo.backend)?;
         fs::create_dir_all(&directory)
             .with_context(|| format!("creating state directory {}", directory.display()))?;
         Ok(Self {
             directory,
             repository: repo.clone(),
+            tree_heatmap_path,
         })
     }
 
     pub fn git_objects(&self) -> Result<PathBuf> {
         Ok(self.directory.canonicalize()?.join("git-objects"))
+    }
+
+    pub fn tree_heatmap_preference(&self) -> Option<bool> {
+        serde_json::from_reader(File::open(&self.tree_heatmap_path).ok()?).ok()
+    }
+
+    pub fn save_tree_heatmap_preference(&self, enabled: bool) -> Result<()> {
+        save_json(&self.tree_heatmap_path, &enabled)
+            .context("Could not save the heatmap preference")
     }
 
     pub fn last_opened(
@@ -528,23 +540,25 @@ impl SessionLock {
     }
 
     fn write(&self, session: &SavedSession) -> Result<()> {
-        let directory = self
-            .target
-            .parent()
-            .expect("session target includes its directory");
-        let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut temporary, session)?;
-        temporary.write_all(b"\n")?;
-        temporary.as_file().sync_all()?;
-        temporary
-            .persist(&self.target)
-            .context("atomically saving review session")?;
-        #[cfg(unix)]
-        {
-            File::open(directory)?.sync_all()?;
-        }
-        Ok(())
+        save_json(&self.target, session).context("atomically saving review session")
     }
+}
+
+fn save_json(target: &Path, value: &impl Serialize) -> Result<()> {
+    let directory = target
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut temporary, value)?;
+    temporary.write_all(b"\n")?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(target)?;
+    #[cfg(unix)]
+    {
+        File::open(directory)?.sync_all()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

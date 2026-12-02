@@ -387,12 +387,13 @@ fn main() -> Result<()> {
             .join("review/config.toml"),
     };
     let config = Config::load(&config_path, cli.config.is_some())?;
+    let last_heatmap = store.tree_heatmap_preference();
     let resuming = resume_id.is_some();
     let mut workspace_launch = None;
     let (mut saved, lock) = if let Some(id) = resume_id {
         store.open(&id)?
     } else {
-        let review = if let Some(Commands::Gitlab(args)) = &cli.command {
+        let mut review = if let Some(Commands::Gitlab(args)) = &cli.command {
             let Some((review, launch)) = start_gitlab(&repo, args, &config)? else {
                 return Ok(());
             };
@@ -418,6 +419,13 @@ fn main() -> Result<()> {
             let changes = repo.changes(&comparison)?;
             Review::new(comparison, changes)
         };
+        review.view.tree_heatmap = last_heatmap.unwrap_or_else(|| {
+            // Older versions stored the heatmap setting only in the session.
+            SessionStore::last_opened(&state_dir, None, None)
+                .ok()
+                .flatten()
+                .is_some_and(|session| session.review.view.tree_heatmap)
+        });
         let (mut saved, lock) = store.create(review)?;
         if let Some(gitlab) = &saved.review.gitlab {
             let label = gitlab.label();
@@ -438,6 +446,11 @@ fn main() -> Result<()> {
     app.default_diff_context = config.renderer.default_context();
     app.session_label = saved.label();
     app.message = format!("Session {} · ? help", app.session_label);
+    if last_heatmap != Some(app.review.view.tree_heatmap)
+        && let Err(error) = store.save_tree_heatmap_preference(app.review.view.tree_heatmap)
+    {
+        app.message.push_str(&format!(" · {error:#}"));
+    }
     let workspace = if let Some(launch) = workspace_launch {
         let label = launch.plugin.label.clone();
         match launch.start(&repo) {
@@ -912,6 +925,7 @@ fn run(
                         && (!app.network_busy || App::is_quit_key(key)) =>
                 {
                     app.message.clear();
+                    let previous_heatmap = app.review.view.tree_heatmap;
                     let picker_open = app.revision_picker_open();
                     let keys = if App::is_quit_key(key)
                         || app.searching
@@ -984,6 +998,13 @@ fn run(
                             && !app.comments_overview_open();
                         if let Some(forward) = search.or(search_enter.then_some(true)) {
                             app.search_diff(&diff, forward);
+                        }
+                    }
+                    let heatmap = app.review.view.tree_heatmap;
+                    if heatmap != previous_heatmap {
+                        force_save = true;
+                        if let Err(error) = store.save_tree_heatmap_preference(heatmap) {
+                            app.message.push_str(&format!(" · {error:#}"));
                         }
                     }
                     redraw = true;

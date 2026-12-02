@@ -157,8 +157,9 @@ removals in every file marked viewed. Tree line counts are italic, with slightly
 dimmer folder totals. Press `T` to toggle the tree heatmap. Filenames range
 from blue for the fewest changed lines to red for the most. Folder names use the
 same gradient based on their share of the total changed lines, including hidden
-descendants. The heatmap starts off in new reviews and keeps its setting when
-you resume.
+descendants. New reviews inherit the last-used heatmap setting across
+repositories that share a state directory. Resuming restores that review's saved
+setting.
 
 File titles in the diff pane list the commits that changed the file within the
 comparison, oldest first: `M packages/api/README.md [xnp, qrl]`. IDs use shortest
