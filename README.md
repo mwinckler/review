@@ -260,9 +260,9 @@ reviewed commit intact. Fork MRs reuse a matching source remote or add one named
 Review stops with instructions rather than discarding work or resetting history.
 
 If you configure a [workspace plugin](#workspace-plugins) for this repository,
-Review offers it alongside its regular checkout. Choose the plugin and confirm
-to let it prepare the workspace. The pinned MR diff opens while the plugin
-starts. Review reports when the workspace is ready or if startup fails.
+Review offers it alongside its regular checkout. Select the plugin to start
+preparing the workspace. The pinned MR diff opens while the plugin starts.
+Review reports when the workspace is ready or if startup fails.
 
 The comparison uses GitLab's recorded merge-base and source-head snapshots. MR
 identity and complete diff references are saved with the session, so resume and

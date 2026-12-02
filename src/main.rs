@@ -579,40 +579,24 @@ fn start_gitlab(
         .values()
         .filter(|plugin| plugin.handles_checkout(repo))
         .collect();
-    let mut selected = None;
-    if !plugins.is_empty() {
+    let selected = if plugins.is_empty() {
+        None
+    } else {
+        let plugin_labels = plugins
+            .iter()
+            .map(|plugin| format!("{} (may run branch code)", plugin.label));
         let labels: Vec<_> = std::iter::once("Review's regular checkout".to_owned())
-            .chain(plugins.iter().map(|plugin| plugin.label.clone()))
+            .chain(plugin_labels)
             .collect();
         loop {
             match gitlab_ui::pick("Choose a workspace checkout", labels.clone())? {
-                Pick::Selected(0) => break,
-                Pick::Selected(index) => {
-                    let plugin = plugins[index - 1];
-                    println!(
-                        "{} may run code from the source branch with your permissions. Only run branches you trust.",
-                        plugin.label
-                    );
-                    print!(
-                        "Check out {}!{iid} ({}) with {}? [y/N] ",
-                        ui::display_path(&project.path),
-                        ui::display_path(&prepared.checkout.source_branch),
-                        plugin.label
-                    );
-                    io::stdout().flush()?;
-                    let mut reply = String::new();
-                    io::stdin().read_line(&mut reply)?;
-                    let reply = reply.trim();
-                    if reply.eq_ignore_ascii_case("y") || reply.eq_ignore_ascii_case("yes") {
-                        selected = Some(plugin.clone());
-                    }
-                    break;
-                }
+                Pick::Selected(0) => break None,
+                Pick::Selected(index) => break Some(plugins[index - 1].clone()),
                 Pick::Reload => continue,
                 Pick::Cancel => return Ok(None),
             }
         }
-    }
+    };
     let launch = if let Some(plugin) = selected {
         prepared.gitlab.external_workspace = true;
         Some(WorkspaceLaunch {
