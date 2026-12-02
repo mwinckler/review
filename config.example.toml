@@ -10,9 +10,9 @@ command = [
 timeout_ms = 30000
 hunk_format = "auto"
 
-# Open the source location in a new LazyVim/Neovim terminal window.
-[editor]
-command = ["xdg-terminal-exec", "--", "nvim", "+{line}", "{read_only}", "--", "{file}"]
+# Uncomment to override $EDITOR and customize the launch command.
+# [editor]
+# command = ["xdg-terminal-exec", "--", "nvim", "+{line}", "{read_only}", "--", "{file}"]
 
 # Navigation-mode aliases. See README.md for all actions and key names.
 [keybindings]

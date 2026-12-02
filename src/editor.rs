@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    env, fs,
     io::Write,
     ops::RangeInclusive,
     path::{Path, PathBuf},
@@ -9,8 +9,8 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde::{Deserialize, Deserializer, de};
 
 use crate::{
     command,
@@ -19,27 +19,48 @@ use crate::{
     vcs::{Change, Comparison, Repository},
 };
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditorConfig {
+    #[serde(deserialize_with = "deserialize_command")]
     pub command: Vec<String>,
 }
 
-impl Default for EditorConfig {
-    fn default() -> Self {
-        Self {
-            command: [
-                "xdg-terminal-exec",
-                "--",
-                "nvim",
-                "+{line}",
-                "{read_only}",
-                "--",
-                "{file}",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+fn deserialize_command<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    let command = Vec::<String>::deserialize(input)?;
+    if command.first().is_none_or(String::is_empty) {
+        return Err(de::Error::custom(
+            "editor.command must contain an executable",
+        ));
+    }
+    Ok(command)
+}
+
+impl EditorConfig {
+    fn invocation(self) -> Result<(Vec<String>, usize)> {
+        if !self.command.is_empty() {
+            return Ok((self.command, 1));
         }
+
+        let editor = match env::var("EDITOR") {
+            Ok(value) if !value.trim().is_empty() => shlex::split(&value)
+                .filter(|words| words.first().is_some_and(|program| !program.is_empty()))
+                .context("$EDITOR must contain an executable and properly quoted arguments")?,
+            Ok(_) | Err(env::VarError::NotPresent) => vec!["nvim".into()],
+            Err(error) => return Err(error).context("reading $EDITOR"),
+        };
+        let vim = Path::new(&editor[0])
+            .file_name()
+            .is_some_and(|name| name == "vim" || name == "nvim");
+        let mut command = vec!["xdg-terminal-exec".into(), "--".into()];
+        command.extend(editor);
+        // Arguments supplied through $EDITOR are literal; only the suffix has placeholders.
+        let template_start = command.len();
+        if vim {
+            command.extend(["+{line}".into(), "{read_only}".into(), "--".into()]);
+        }
+        command.push("{file}".into());
+        Ok((command, template_start))
     }
 }
 
@@ -238,11 +259,12 @@ impl EditorWorker {
     pub fn new(config: EditorConfig, snapshots: PathBuf) -> Self {
         let (sender, requests) = mpsc::sync_channel(1);
         let (output, results) = mpsc::channel();
-        let uses_terminal_launcher = config
-            .command
-            .first()
-            .and_then(|program| Path::new(program).file_name())
-            .is_some_and(|name| name == "xdg-terminal-exec");
+        let invocation = config.invocation();
+        let uses_terminal_launcher = invocation.as_ref().is_ok_and(|(command, _)| {
+            Path::new(&command[0])
+                .file_name()
+                .is_some_and(|name| name == "xdg-terminal-exec")
+        });
         let launch_error = move |status| {
             if uses_terminal_launcher {
                 format!(
@@ -278,15 +300,14 @@ impl EditorWorker {
                     }
                 };
                 let opened = (|| -> Result<EditorLocation> {
-                    let program = config
-                        .command
-                        .first()
-                        .context("editor.command must contain an executable")?;
+                    let (command, template_start) =
+                        invocation.as_ref().map_err(|error| anyhow!("{error:#}"))?;
+                    let program = &command[0];
                     let setting = Some("editor.command");
                     if uses_terminal_launcher
-                        && let [_, separator, editor, ..] = config.command.as_slice()
+                        && let [_, separator, editor, ..] = command.as_slice()
                         && separator == "--"
-                        && !editor.contains('{')
+                        && (*template_start > 1 || !editor.contains('{'))
                     {
                         command::require(program, &job.repo.root, setting)?;
                         command::require(editor, &job.repo.root, setting)?;
@@ -317,15 +338,15 @@ impl EditorWorker {
                         ("{repo}", root),
                         ("{read_only}", read_only),
                     ];
-                    let arguments: Vec<String> = config.command[1..]
+                    let arguments = command[*template_start..]
                         .iter()
                         .filter(|argument| {
                             !(argument.as_str() == "{read_only}" && read_only.is_empty())
                         })
-                        .map(|argument| command::expand(argument, &replacements))
-                        .collect();
+                        .map(|argument| command::expand(argument, &replacements));
                     let mut child = command::launch(
                         Command::new(program)
+                            .args(&command[1..*template_start])
                             .args(arguments)
                             .current_dir(&job.repo.root)
                             .env(

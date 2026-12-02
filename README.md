@@ -17,7 +17,7 @@ you use and make their executables available on `PATH`:
 | Jujutsu reviews | [Jujutsu](https://docs.jj-vcs.dev/latest/install-and-setup/) 0.46 or newer. |
 | Default diff rendering | [Difftastic](https://difftastic.wilfred.me.uk/) (`difft`), or choose a renderer with `renderer.command`. |
 | GitLab commands | [GitLab CLI](https://docs.gitlab.com/cli/) (`glab`). Run `review gitlab login` after installing it. GitLab reviews also use Git to read remotes. |
-| Default editor shortcut | [Neovim](https://neovim.io/), [`xdg-terminal-exec`](https://github.com/Vladimir-csp/xdg-terminal-exec), and a configured terminal emulator. Set `editor.command` to use another launcher. |
+| Default editor shortcut | [`xdg-terminal-exec`](https://github.com/Vladimir-csp/xdg-terminal-exec) and a configured terminal emulator. Review uses `$EDITOR`, or [Neovim](https://neovim.io/) if it is unset or blank. |
 | Line-level restores and source-line mapping | Git. Jujutsu line restores also use a POSIX shell and standard system utilities. |
 
 ```sh
@@ -738,8 +738,9 @@ Create `$XDG_CONFIG_HOME/review/config.toml` (normally
 command = ["diff", "-u", "{old}", "{new}"]
 timeout_ms = 30000
 
-[editor]
-command = ["xdg-terminal-exec", "--", "nvim", "+{line}", "{read_only}", "--", "{file}"]
+# Uncomment to override $EDITOR and customize the launch command.
+# [editor]
+# command = ["xdg-terminal-exec", "--", "nvim", "+{line}", "{read_only}", "--", "{file}"]
 
 [keybindings]
 "Alt-f" = "next_file"
@@ -762,10 +763,14 @@ value, and unified `diff` starts from `-u` (3 lines) or `-U<N>`. To enable
 the shortcuts for a custom renderer, pass `{context}` as part of its context
 argument. The placeholder starts at 3 lines.
 
-Editor arguments are also passed directly, with `{file}`, `{line}`, `{column}`,
-and `{repo}` placeholders. `{read_only}` expands to `-R` for snapshots; a
-standalone `{read_only}` argument is omitted for working files. The launcher also
-receives `REVIEW_EDITOR_READ_ONLY=1` for snapshots and `0` for working files.
+By default, `e` opens the file in `$EDITOR` through `xdg-terminal-exec`. Review
+accepts arguments in `$EDITOR` (for example, `vim -f`) and opens Vim or
+Neovim at the selected line. Set `editor.command` to override `$EDITOR` or pass
+another editor its own line-position arguments. Configured arguments are passed
+directly, with `{file}`, `{line}`, `{column}`, and `{repo}` placeholders.
+`{read_only}` expands to `-R` for snapshots; a standalone `{read_only}` argument
+is omitted for working files. The launcher receives `REVIEW_EDITOR_READ_ONLY=1`
+for snapshots and `0` for working files.
 Use an editor bridge script to customize window selection or editor integration.
 Editor preparation and launching run in the background; failures appear in the
 footer.

@@ -61,14 +61,6 @@ impl Config {
             config.renderer.timeout_ms > 0,
             "renderer.timeout_ms must be positive"
         );
-        ensure!(
-            config
-                .editor
-                .command
-                .first()
-                .is_some_and(|program| !program.is_empty()),
-            "editor.command must contain an executable"
-        );
         for (id, plugin) in &config.plugins {
             plugin
                 .validate()
