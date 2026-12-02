@@ -1,0 +1,6 @@
+# Install a C compiler and linker through your system package manager.
+# Integration tests also use system Git and POSIX utilities.
+[tools]
+rust = "1.96.1"
+jj = "0.46.0"
+difftastic = "0.71.0"
