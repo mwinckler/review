@@ -34,3 +34,7 @@ url = "2"
 
 [dev-dependencies]
 nix = { version = "0.31", features = ["term", "fs"] }
+
+[registry]
+global-min-publish-age = "7 days"
+
