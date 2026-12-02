@@ -153,9 +153,9 @@ directories named `test`, `tests`, `spec`, or `specs`, or with `.test.` or `.spe
 in the filename. All counts follow the pinned snapshots when resuming or refreshing.
 
 The header shows the share of all added and removed lines in files marked viewed
-as a percentage and a pie. Tree line counts are italic, with slightly dimmer
-folder totals. Press `T` to toggle the tree heatmap. Filenames range
-from blue for the fewest changed lines to red for the most. Folder names use the
+as a percentage and a pie. Folder line counts in the tree are italic and dimmer
+than file counts. Press `T` to toggle the tree heatmap. Filenames range from blue
+for the fewest changed lines to red for the most. Folder names use the
 same gradient based on their share of the total changed lines, including hidden
 descendants. New reviews inherit the last-used heatmap setting across
 repositories that share a state directory. Resuming restores that review's saved

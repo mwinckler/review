@@ -686,8 +686,9 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 let stats = row.line_counts.map(|counts| {
                     let mut spans = line_count_spans(Some(counts));
                     for span in &mut spans {
-                        span.style = span.style.add_modifier(Modifier::ITALIC | Modifier::DIM);
+                        span.style = span.style.add_modifier(Modifier::DIM);
                         if row.file.is_none() {
+                            span.style = span.style.add_modifier(Modifier::ITALIC);
                             span.style.fg = match span.style.fg {
                                 Some(Color::Green) => Some(Color::Rgb(0, 170, 0)),
                                 Some(Color::Red) => Some(Color::Rgb(170, 0, 0)),
