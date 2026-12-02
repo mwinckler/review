@@ -13,7 +13,7 @@ use crate::{
     comment_dialog::{CommentDialog, LineSelection, ReplyDraft},
     gitlab_comments::{CommentEntry, ThreadId},
     gitlab_worker::GitLabJob,
-    ui,
+    tree, ui,
 };
 
 pub struct ThreadView {
@@ -112,11 +112,9 @@ impl App {
             self.review
                 .comment_entries()
                 .filter(|entry| {
-                    entry.path(&self.review).is_some_and(|path| {
-                        path == self.review.view.active
-                            || (self.review.view.active.ends_with('/')
-                                && path.starts_with(&self.review.view.active))
-                    })
+                    entry
+                        .path(&self.review)
+                        .is_some_and(|path| tree::contains_path(&self.review.view.active, path))
                 })
                 .map(CommentEntry::id)
                 .collect()

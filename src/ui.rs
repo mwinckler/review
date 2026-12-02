@@ -155,7 +155,7 @@ fn keyboard_help(bindings: &str) -> Paragraph<'static> {
             "File tree",
             &[
                 "h/l              Collapse or expand a folder.",
-                "Enter            Toggle a folder or focus a file's diff.",
+                "Enter            Toggle a folder, or focus the diff for a file or All changes.",
                 "]f / [f          Jump to the next or previous file.",
                 "]u / [u          Jump to the next or previous unviewed file.",
                 "Space            Toggle viewed status and advance when marking viewed.",
@@ -595,6 +595,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             .take(visible.len())
             .map(|row| {
                 let current_diff_file = diff_file == Some(row.path.as_str());
+                let all_changes = row.path == tree::ALL_CHANGES_PATH;
                 let indent = if current_diff_file {
                     Span::styled(
                         format!("»{}", " ".repeat((row.depth * 2).saturating_sub(1))),
@@ -611,6 +612,8 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     } else {
                         ("·", Color::Gray)
                     }
+                } else if all_changes {
+                    ("≡", Color::Reset)
                 } else {
                     let arrow = if app.review.view.collapsed.contains(&row.path)
                         && app.review.view.filter.is_empty()
@@ -628,18 +631,18 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                         Style::default().fg(Color::Yellow),
                     )
                 } else {
+                    let suffix = if all_changes { "" } else { "/" };
                     Span::styled(
-                        format!("/ {}/{}", row.viewed, row.total),
+                        format!("{suffix} {}/{}", row.viewed, row.total),
                         Style::default().fg(Color::DarkGray),
                     )
                 }];
                 let count = comments
                     .iter()
                     .filter(|(comment, _)| {
-                        comment.path(&app.review).is_some_and(|path| {
-                            path == row.path
-                                || (row.path.ends_with('/') && path.starts_with(&row.path))
-                        })
+                        comment
+                            .path(&app.review)
+                            .is_some_and(|path| tree::contains_path(&row.path, path))
                     })
                     .count();
                 if count > 0 {
@@ -810,8 +813,13 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             }
             (title, metadata)
         } else if app.review.view.active.ends_with('/') {
+            let title = if app.review.view.active == tree::ALL_CHANGES_PATH {
+                tree::ALL_CHANGES_LABEL.into()
+            } else {
+                display_path(&app.review.view.active)
+            };
             (
-                Line::raw(format!(" {} ", display_path(&app.review.view.active))),
+                Line::raw(format!(" {title} ")),
                 format!(" Files: {} ", app.preview_changes().count()),
             )
         } else {

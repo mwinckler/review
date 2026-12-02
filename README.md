@@ -486,7 +486,7 @@ Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
 | `Alt-PageDown` / `Alt-PageUp` | Move the tree selection a full page while keeping pane focus and layout. |
 | `h` / `l` | Collapse or expand directories, or choose the old or new side of the diff. |
 | `Shift-h` / `Shift-l` | Scroll the diff horizontally. |
-| `Enter` | Toggle a directory, focus a file's diff, collapse a line range, or read a comment thread. |
+| `Enter` | Toggle a directory, focus the diff for a file or **All changes**, collapse a line range, or read a comment thread. |
 | `Tab` / `BackTab` | Cycle forward/backward through visible panes. |
 | `Ctrl-h` / `Ctrl-k`, `Ctrl-l` / `Ctrl-j` | Focus the previous or next pane. |
 | `Ctrl-Left` / `Ctrl-Up`, `Ctrl-Right` / `Ctrl-Down` | Shrink or grow the active split by two columns. |
@@ -542,11 +542,13 @@ their changed files. Pressing `Space` on a folder in the tree marks all its chan
 files viewed, including nested files and files hidden by filters or collapsed folders.
 Pressing it on a fully viewed folder unmarks all its changed files.
 New reviews start on the topmost visible folder, or the first file if there
-are no folders. Highlighting a folder shows a combined diff of all its changed
-descendants, including collapsed and filtered-out files. File diffs appear as
-they finish rendering. Review prioritizes files in the diff viewport and renders
-the rest in the background. The horizontal rule uses Difftastic's first filename
-line when available.
+are no folders. Select **All changes** at the top of the tree to see the entire
+comparison in one diff pane. From the tree, `gg` or `Home` selects it, and
+`Enter` focuses its diff. Highlighting a folder shows a combined diff of its
+changed descendants. Both previews include files hidden by tree filters and
+collapsed folders. File diffs appear as they finish rendering. Review prioritizes
+files in the diff viewport and renders the rest in the background. The horizontal
+rule uses Difftastic's first filename line when available.
 Focus the right pane with `Ctrl-l` or `Tab` to move the cursor or search the
 combined diff. In a multi-file diff, the tree highlights the file under the
 cursor and marks it with `»`. Press `Space` to mark that file viewed and collapse

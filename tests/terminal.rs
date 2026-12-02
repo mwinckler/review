@@ -1380,7 +1380,7 @@ fn exercise_terminal(backend: Backend) {
     first.args(["--base", "main", "--head", "feature"]);
     let mut terminal = Pty::spawn(first);
     terminal.wait_until(|text| text.contains("Changed files"));
-    terminal.send(b"ggv");
+    terminal.send(b"ggjv");
     terminal.wait_until(|_| {
         store
             .list()

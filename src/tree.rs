@@ -8,6 +8,14 @@ use crate::{
     vcs::{Change, LineCounts},
 };
 
+// The root key cannot collide with a repository-relative file or directory.
+pub(crate) const ALL_CHANGES_PATH: &str = "/";
+pub(crate) const ALL_CHANGES_LABEL: &str = "All changes";
+
+pub(crate) fn contains_path(node: &str, path: &str) -> bool {
+    node == ALL_CHANGES_PATH || node == path || (node.ends_with('/') && path.starts_with(node))
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     pub path: String,
@@ -20,11 +28,34 @@ pub struct Row {
 
 impl Row {
     pub fn name(&self) -> &str {
+        if self.path == ALL_CHANGES_PATH {
+            return ALL_CHANGES_LABEL;
+        }
         self.path
             .trim_end_matches('/')
             .rsplit('/')
             .next()
             .unwrap_or(&self.path)
+    }
+
+    fn directory(path: &str, depth: usize) -> Self {
+        Self {
+            path: path.to_owned(),
+            depth,
+            file: None,
+            total: 0,
+            viewed: 0,
+            line_counts: Some(LineCounts::default()),
+        }
+    }
+
+    fn count_change(&mut self, viewed: usize, counts: Option<LineCounts>) {
+        self.total += 1;
+        self.viewed += viewed;
+        self.line_counts = self
+            .line_counts
+            .zip(counts)
+            .map(|(folder, file)| [folder, file].into_iter().sum());
     }
 }
 
@@ -50,6 +81,7 @@ pub(crate) fn rows_with_directory(
     file_counts: Option<&BTreeMap<String, LineCounts>>,
     retained_directory: Option<&str>,
 ) -> Vec<Row> {
+    let mut all = Row::directory(ALL_CHANGES_PATH, 0);
     let mut entries = BTreeMap::<String, Row>::new();
     let mut visible_directories = BTreeSet::new();
     let filter = review.view.filter.to_lowercase();
@@ -58,6 +90,7 @@ pub(crate) fn rows_with_directory(
         let matches = change.path.to_lowercase().contains(&filter);
         let visible = matches && (!review.view.unviewed_only || viewed == 0);
         let counts = file_counts.and_then(|files| files.get(&change.path).copied());
+        all.count_change(viewed, counts);
         for (depth, (offset, _)) in change.path.match_indices('/').enumerate() {
             let path = &change.path[..=offset];
             if visible
@@ -68,20 +101,10 @@ pub(crate) fn rows_with_directory(
             {
                 visible_directories.insert(path);
             }
-            let row = entries.entry(path.to_owned()).or_insert_with(|| Row {
-                path: path.to_owned(),
-                depth,
-                file: None,
-                total: 0,
-                viewed: 0,
-                line_counts: Some(LineCounts::default()),
-            });
-            row.total += 1;
-            row.viewed += viewed;
-            row.line_counts = row
-                .line_counts
-                .zip(counts)
-                .map(|(folder, file)| [folder, file].into_iter().sum());
+            entries
+                .entry(path.to_owned())
+                .or_insert_with(|| Row::directory(path, depth))
+                .count_change(viewed, counts);
         }
         if visible {
             entries.insert(
@@ -97,7 +120,7 @@ pub(crate) fn rows_with_directory(
             );
         }
     }
-    entries
+    let mut rows: Vec<_> = entries
         .into_values()
         .filter(|row| {
             let matches = row.file.is_some() || visible_directories.contains(row.path.as_str());
@@ -109,5 +132,9 @@ pub(crate) fn rows_with_directory(
                     .any(|(offset, _)| review.view.collapsed.contains(&row.path[..=offset]));
             matches && !collapsed
         })
-        .collect()
+        .collect();
+    if all.total > 0 && (!rows.is_empty() || review.view.selected == ALL_CHANGES_PATH) {
+        rows.insert(0, all);
+    }
+    rows
 }

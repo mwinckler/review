@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     comments::Comment,
     gitlab::GitLabReview,
+    tree,
     vcs::{Change, Comparison, LineCounts},
 };
 
@@ -131,10 +132,10 @@ impl Review {
             if path.ends_with('/') {
                 before
                     .iter()
-                    .filter(|(file, _)| file.starts_with(path.as_str()))
+                    .filter(|(file, _)| tree::contains_path(path, file))
                     .eq(after
                         .iter()
-                        .filter(|(file, _)| file.starts_with(path.as_str())))
+                        .filter(|(file, _)| tree::contains_path(path, file)))
             } else {
                 after.contains_key(path) && before.get(path) == after.get(path)
             }

@@ -241,7 +241,9 @@ impl App {
             .position(|row| row.path == selected)
             .or_else(|| {
                 if selected.is_empty() {
-                    self.rows.iter().position(|row| row.file.is_none())
+                    self.rows
+                        .iter()
+                        .position(|row| row.file.is_none() && row.path != tree::ALL_CHANGES_PATH)
                 } else {
                     None
                 }
@@ -301,9 +303,9 @@ impl App {
 
     pub fn preview_changes(&self) -> impl Iterator<Item = &Change> {
         let path = &self.review.view.active;
-        self.changes().iter().filter(move |change| {
-            change.path == *path || (path.ends_with('/') && change.path.starts_with(path))
-        })
+        self.changes()
+            .iter()
+            .filter(move |change| tree::contains_path(path, &change.path))
     }
 
     pub(crate) fn changes(&self) -> &[Change] {
@@ -1459,7 +1461,7 @@ impl App {
                 if self.focus == Focus::Diff {
                     self.scroll_diff_horizontally(4);
                 } else if let Some(row) = self.rows.get(self.selection) {
-                    if row.file.is_none() {
+                    if row.file.is_none() && row.path != tree::ALL_CHANGES_PATH {
                         if key.code == KeyCode::Enter
                             && !self.review.view.collapsed.contains(&row.path)
                         {
@@ -1495,7 +1497,9 @@ impl App {
                     {
                         return;
                     }
-                } else if self.review.view.active.ends_with('/') {
+                } else if self.review.view.active.ends_with('/')
+                    && self.review.view.active != tree::ALL_CHANGES_PATH
+                {
                     if self
                         .preview_changes()
                         .all(|change| self.review.is_viewed(change))
@@ -1799,7 +1803,9 @@ impl App {
     }
 
     fn collapse(&mut self) {
-        if let Some(row) = self.rows.get(self.selection) {
+        if let Some(row) = self.rows.get(self.selection)
+            && row.path != tree::ALL_CHANGES_PATH
+        {
             if row.file.is_none() && !self.review.view.collapsed.contains(&row.path) {
                 self.review.view.collapsed.insert(row.path.clone());
             } else {
@@ -1818,9 +1824,10 @@ impl App {
     fn jump_file(&mut self, forward: bool, unviewed: bool) -> bool {
         let len = self.changes().len();
         let start = self.active.unwrap_or_else(|| {
+            let active = &self.review.view.active;
             self.changes()
                 .iter()
-                .position(|change| change.path.starts_with(&self.review.view.active))
+                .position(|change| active.is_empty() || tree::contains_path(active, &change.path))
                 .map(|first| {
                     if forward {
                         (first + len - 1) % len

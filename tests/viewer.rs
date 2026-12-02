@@ -429,7 +429,7 @@ fn tree_collapses_filters_and_counts_viewed_files() {
     let src = rows.iter().find(|row| row.path == "src/").unwrap();
     assert_eq!((src.total, src.viewed), (2, 1));
     review.view.collapsed.insert("src/".into());
-    assert_eq!(tree::rows(&review).len(), 2);
+    assert_eq!(tree::rows(&review).len(), 3);
     review.view.filter = "b.rs".into();
     let rows = tree::rows(&review);
     assert!(rows.iter().any(|row| row.path == "src/nested/b.rs"));
@@ -444,6 +444,8 @@ fn tree_collapses_filters_and_counts_viewed_files() {
 fn vim_navigation_marking_and_unviewed_jumps_work() {
     let mut app = App::new(review());
     key(&mut app, KeyCode::Home);
+    assert_eq!(app.rows[app.selection].name(), "All changes");
+    key(&mut app, KeyCode::Down);
     assert_eq!(app.active, Some(0));
     key(&mut app, KeyCode::Char(' '));
     assert!(app.review.is_viewed(&app.review.changes[0]));
@@ -764,6 +766,7 @@ fn flash_directory_jumps_select_the_combined_preview() {
     let mut app = App::new(review());
     key(&mut app, KeyCode::Char('s'));
     key(&mut app, KeyCode::Char('n'));
+    key(&mut app, KeyCode::Char('e'));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.review.view.active, "src/nested/");
     assert_eq!(app.active, None);
@@ -1228,7 +1231,7 @@ fn viewed_files_and_fully_viewed_folders_are_dimmed() {
         terminal
             .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
             .unwrap();
-        for (index, dimmed) in [true, complete, true, complete, complete]
+        for (index, dimmed) in [complete, true, complete, true, complete, complete]
             .into_iter()
             .enumerate()
         {
@@ -1360,6 +1363,7 @@ fn flash_respects_tree_filters_and_collapsed_folders() {
     assert!(app.flash.as_ref().unwrap().matches.is_empty());
     key(&mut app, KeyCode::Backspace);
     key(&mut app, KeyCode::Char('a'));
+    key(&mut app, KeyCode::Char('.'));
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.review.view.selected, "src/a.rs");
     assert_eq!(app.review.view.filter, "a.rs");
@@ -1377,7 +1381,7 @@ fn flash_labels_only_rows_in_the_tree_viewport() {
     key(&mut app, KeyCode::Char('_'));
     let flash = app.flash.as_ref().unwrap();
     assert_eq!(flash.matches.len(), 10);
-    assert!(flash.labels.iter().all(|(row, _)| *row >= 71));
+    assert!(flash.labels.iter().all(|(row, _)| *row >= 72));
     let labels: std::collections::BTreeSet<_> =
         flash.labels.iter().map(|(_, label)| label).collect();
     assert_eq!(labels.len(), flash.labels.len());
@@ -1418,10 +1422,11 @@ fn flash_uses_lowercase_then_uppercase_labels_to_jump_to_distinct_rows() {
         .map(|index| change(&format!("file_{index:02}_x_.rs")))
         .collect();
     let mut app = App::new(review);
+    let page = app.rows.len();
     for ch in "sX".chars() {
         app.handle_key(
             KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
-            60,
+            page,
             100,
             100,
         );
@@ -1446,7 +1451,7 @@ fn flash_uses_lowercase_then_uppercase_labels_to_jump_to_distinct_rows() {
         assert_eq!(cell.symbol(), label.to_string());
         assert_eq!(cell.bg, Color::Yellow);
     }
-    assert_eq!(buffer[(13, 54)].symbol(), ".");
+    assert_eq!(buffer[(13, 55)].symbol(), ".");
     key(&mut app, KeyCode::Esc);
     for (label, expected_row, modifiers) in [
         ('A', 26, KeyModifiers::SHIFT),
@@ -1457,12 +1462,17 @@ fn flash_uses_lowercase_then_uppercase_labels_to_jump_to_distinct_rows() {
         for ch in "sx".chars() {
             app.handle_key(
                 KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
-                60,
+                page,
                 100,
                 100,
             );
         }
-        app.handle_key(KeyEvent::new(KeyCode::Char(label), modifiers), 60, 100, 100);
+        app.handle_key(
+            KeyEvent::new(KeyCode::Char(label), modifiers),
+            page,
+            100,
+            100,
+        );
         assert!(app.flash.is_none());
         assert_eq!(
             app.review.view.selected,
@@ -1476,6 +1486,7 @@ fn flash_highlights_each_typed_match_and_overlays_labels_after_the_next_letter()
     let mut review = review();
     review.changes = vec![change("xxTESTabc_TESTdef.rs")];
     let mut app = App::new(review);
+    let row = app.selection as u16 + 2;
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     key(&mut app, KeyCode::Char('s'));
     for (length, ch) in "test".chars().enumerate() {
@@ -1487,32 +1498,32 @@ fn flash_highlights_each_typed_match_and_overlays_labels_after_the_next_letter()
             .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(1, 2)].symbol(), "·");
-        assert_eq!(buffer[(3, 2)].symbol(), "x");
-        assert_ne!(buffer[(3, 2)].fg, Color::Yellow);
+        assert_eq!(buffer[(1, row)].symbol(), "·");
+        assert_eq!(buffer[(3, row)].symbol(), "x");
+        assert_ne!(buffer[(3, row)].fg, Color::Yellow);
         for start in [2, 10] {
             for offset in start..=start + length {
-                let cell = &buffer[(3 + offset as u16, 2)];
+                let cell = &buffer[(3 + offset as u16, row)];
                 assert_eq!(cell.fg, Color::Yellow);
                 assert!(cell.modifier.contains(Modifier::BOLD));
             }
             let next = 3 + (start + length + 1) as u16;
             assert_eq!(
-                buffer[(next, 2)].symbol(),
-                app.rows[0]
+                buffer[(next, row)].symbol(),
+                app.rows[app.selection]
                     .name()
                     .chars()
                     .nth(start + length + 1)
                     .unwrap()
                     .to_string()
             );
-            assert_ne!(buffer[(next, 2)].fg, Color::Yellow);
-            let cell = &buffer[(next + 1, 2)];
+            assert_ne!(buffer[(next, row)].fg, Color::Yellow);
+            let cell = &buffer[(next + 1, row)];
             assert_eq!(cell.symbol(), label);
             assert_eq!(cell.fg, Color::Black);
             assert_eq!(cell.bg, Color::Yellow);
         }
-        assert_eq!(buffer[(25, 2)].symbol(), "M");
+        assert_eq!(buffer[(25, row)].symbol(), "M");
     }
 }
 
@@ -1521,6 +1532,7 @@ fn flash_labels_preserve_overlapping_matches_and_their_continuations() {
     let mut review = review();
     review.changes = vec![change("aaad.rs")];
     let mut app = App::new(review);
+    let row = app.selection as u16 + 2;
     for ch in "saa".chars() {
         key(&mut app, KeyCode::Char(ch));
     }
@@ -1532,12 +1544,12 @@ fn flash_labels_preserve_overlapping_matches_and_their_continuations() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     for x in 3..6 {
-        assert_eq!(buffer[(x, 2)].symbol(), "a");
-        assert_eq!(buffer[(x, 2)].fg, Color::Yellow);
+        assert_eq!(buffer[(x, row)].symbol(), "a");
+        assert_eq!(buffer[(x, row)].fg, Color::Yellow);
     }
-    assert_eq!(buffer[(6, 2)].symbol(), "d");
-    assert_ne!(buffer[(6, 2)].fg, Color::Yellow);
-    assert_eq!(buffer[(7, 2)].symbol(), label.to_string());
+    assert_eq!(buffer[(6, row)].symbol(), "d");
+    assert_ne!(buffer[(6, row)].fg, Color::Yellow);
+    assert_eq!(buffer[(7, row)].symbol(), label.to_string());
     key(&mut app, KeyCode::Char('D'));
     assert_eq!(app.flash.as_ref().unwrap().query, "aaD");
 }
@@ -1559,25 +1571,34 @@ fn flash_label_offsets_follow_unicode_width_case_folding_and_escaped_names() {
         for ch in query.chars() {
             key(&mut app, KeyCode::Char(ch));
         }
-        let label = app.flash.as_ref().unwrap().labels[0].1;
+        let (index, label) = app
+            .flash
+            .as_ref()
+            .unwrap()
+            .labels
+            .iter()
+            .copied()
+            .find(|(index, _)| *index == app.selection)
+            .unwrap();
+        let row = index as u16 + 2;
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal
             .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
             .unwrap();
         let buffer = terminal.backend().buffer();
         for x in start..start + width {
-            if buffer[(x, 2)].symbol() != " " {
-                assert_eq!(buffer[(x, 2)].fg, Color::Yellow, "{name} at column {x}");
+            if buffer[(x, row)].symbol() != " " {
+                assert_eq!(buffer[(x, row)].fg, Color::Yellow, "{name} at column {x}");
             }
         }
-        assert_eq!(buffer[(start + width, 2)].symbol(), next, "{name}");
-        assert_ne!(buffer[(start + width, 2)].fg, Color::Yellow, "{name}");
+        assert_eq!(buffer[(start + width, row)].symbol(), next, "{name}");
+        assert_ne!(buffer[(start + width, row)].fg, Color::Yellow, "{name}");
         assert_eq!(
-            buffer[(label_column, 2)].symbol(),
+            buffer[(label_column, row)].symbol(),
             label.to_string(),
             "{name}"
         );
-        assert_eq!(buffer[(label_column, 2)].bg, Color::Yellow, "{name}");
+        assert_eq!(buffer[(label_column, row)].bg, Color::Yellow, "{name}");
     }
 }
 
@@ -1590,15 +1611,16 @@ fn flash_labels_at_name_ends_preserve_file_and_folder_metadata_positions() {
         for ch in "srs".chars() {
             key(&mut app, KeyCode::Char(ch));
         }
-        let label = app.flash.as_ref().unwrap().labels[0].1;
+        let (index, label) = app.flash.as_ref().unwrap().labels[0];
+        let row = index as u16 + 2;
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal
             .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(10, 2)].symbol(), next);
-        assert_eq!(buffer[(11, 2)].symbol(), label.to_string());
-        assert_eq!(buffer[(12, 2)].symbol(), metadata);
+        assert_eq!(buffer[(10, row)].symbol(), next);
+        assert_eq!(buffer[(11, row)].symbol(), label.to_string());
+        assert_eq!(buffer[(12, row)].symbol(), metadata);
     }
 }
 
@@ -1637,7 +1659,8 @@ fn flash_labels_exclude_continuations_on_every_visible_match_including_unlabeled
             .iter()
             .all(|(_, label)| !['a', 's', 'd'].contains(&label.to_ascii_lowercase()))
     );
-    assert!(flash.labels.iter().all(|(row, _)| *row != 60));
+    let last_row = app.rows.len() - 1;
+    assert!(flash.labels.iter().all(|(row, _)| *row != last_row));
     key(&mut app, KeyCode::Char('S'));
     assert_eq!(app.flash.as_ref().unwrap().query, "xS");
     key(&mut app, KeyCode::Backspace);
@@ -1654,25 +1677,26 @@ fn flash_overlays_stay_inside_the_tree_pane_when_names_are_clipped() {
     review.changes = vec![change("abcdefghijklmnopqrstu.rs")];
     for (query, columns) in [("qr", 19..21), ("rs", 20..22), ("st", 21..23)] {
         let mut app = App::new(review.clone());
+        let row = app.selection as u16 + 2;
         key(&mut app, KeyCode::Char('s'));
         for ch in query.chars() {
             key(&mut app, KeyCode::Char(ch));
         }
         let mut terminal = Terminal::new(TestBackend::new(55, 8)).unwrap();
         terminal
-            .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
+            .draw(|frame| ui::draw(frame, &app, &Text::raw("diff\nbody")))
             .unwrap();
         let pane = ui::panes(Rect::new(0, 0, 55, 8), &app).tree;
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(pane.right() - 1, 2)].symbol(), "│");
-        assert_eq!(buffer[(pane.right(), 2)].symbol(), "│");
-        assert_eq!(buffer[(pane.right() + 1, 2)].symbol(), "d");
-        assert_ne!(buffer[(pane.right() + 1, 2)].bg, Color::Yellow);
+        assert_eq!(buffer[(pane.right() - 1, row)].symbol(), "│");
+        assert_eq!(buffer[(pane.right(), row)].symbol(), "│");
+        assert_eq!(buffer[(pane.right() + 1, row)].symbol(), "b");
+        assert_ne!(buffer[(pane.right() + 1, row)].bg, Color::Yellow);
         for x in columns.clone() {
-            assert_eq!(buffer[(x, 2)].fg, Color::Yellow);
+            assert_eq!(buffer[(x, row)].fg, Color::Yellow);
         }
         if columns.end < pane.right() - 1 {
-            assert_ne!(buffer[(columns.end, 2)].fg, Color::Yellow);
+            assert_ne!(buffer[(columns.end, row)].fg, Color::Yellow);
         }
     }
 }
@@ -1684,19 +1708,20 @@ fn flash_labels_remain_bright_on_viewed_files() {
     let mut app = App::new(review);
     key(&mut app, KeyCode::Char('s'));
     key(&mut app, KeyCode::Char('b'));
-    let label = app.flash.as_ref().unwrap().labels[0].1;
+    let (index, label) = app.flash.as_ref().unwrap().labels[0];
+    let row = index as u16 + 2;
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
     terminal
         .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
         .unwrap();
     let buffer = terminal.backend().buffer();
-    assert_eq!(buffer[(5, 6)].symbol(), "✓");
-    assert_eq!(buffer[(7, 6)].fg, Color::Yellow);
-    assert!(!buffer[(7, 6)].modifier.contains(Modifier::DIM));
-    assert_eq!(buffer[(8, 6)].symbol(), ".");
-    assert_ne!(buffer[(8, 6)].fg, Color::Yellow);
-    assert!(buffer[(8, 6)].modifier.contains(Modifier::DIM));
-    let cell = &buffer[(9, 6)];
+    assert_eq!(buffer[(5, row)].symbol(), "✓");
+    assert_eq!(buffer[(7, row)].fg, Color::Yellow);
+    assert!(!buffer[(7, row)].modifier.contains(Modifier::DIM));
+    assert_eq!(buffer[(8, row)].symbol(), ".");
+    assert_ne!(buffer[(8, row)].fg, Color::Yellow);
+    assert!(buffer[(8, row)].modifier.contains(Modifier::DIM));
+    let cell = &buffer[(9, row)];
     assert_eq!(cell.symbol(), label.to_string());
     assert!(cell.modifier.contains(Modifier::BOLD));
     assert!(!cell.modifier.contains(Modifier::DIM));
