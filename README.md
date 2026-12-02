@@ -213,7 +213,9 @@ marking files viewed or restoring them.
 Jujutsu and Git commit reviews check the selected revisions about once per
 second. Git `--working-tree` watches for filesystem changes, groups bursts of
 saves, and reuses a private index to snapshot changed files. It also rescans
-periodically as a fallback. Press `r` to refresh immediately.
+periodically as a fallback. Automatic refresh is on by default. Set
+`auto_refresh = false` at the top of `config.toml` to refresh local reviews on
+demand. Press `r` in the review to refresh immediately in either mode.
 File trees, file and directory previews, header IDs and
 titles, and line totals reload together. Updates save automatically, preserving
 selection, pane focus, and scroll positions for unchanged diffs.
@@ -434,12 +436,13 @@ Sessions belong to the canonical workspace path and selected backend. Use the
 same backend when resuming a session created with `--backend git` in a colocated
 workspace.
 
-**Resume restores the original snapshots.** Subsequent changes while the review is
-open trigger an automatic refresh. Press `r` to resolve the original branch/revision
-expressions immediately using the same comparison mode. A viewed marker survives
-when both sides of the file change—including paths, types, and executable bits—are
-identical. Changes to either side reset its marker; equivalent history rewrites
-preserve it. Changed files reappear in the unviewed-only filter.
+**Resume restores the original snapshots.** With automatic refresh enabled,
+subsequent changes while the review is open trigger a refresh. Press `r` to
+resolve the original branch/revision expressions immediately using the same
+comparison mode. A viewed marker survives when both sides of the file change,
+including paths, types, and executable bits, are identical. Changes to either
+side reset its marker; equivalent history rewrites preserve it. Changed files
+reappear in the unviewed-only filter.
 Keep reviewed commits reachable while a session is active: file rendering reads
 their stored objects.
 
@@ -540,7 +543,7 @@ Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
 | `Shift-+` / `Shift--` | Increase or decrease context for the selected diff file by ten lines. |
 | `z` | Toggle a full-width diff |
 | `Esc` | Clear file and revision filters, or cancel a search or Flash prompt. |
-| `r` | Refresh the comparison |
+| `r` | Manually refresh the comparison. |
 | `?` | Show help and custom key aliases |
 | `q`, `Ctrl-c` | Save and quit. A focused input keeps `q` for editing. |
 
@@ -753,6 +756,8 @@ Create `$XDG_CONFIG_HOME/review/config.toml` (normally
 [`config.example.toml`](config.example.toml).
 
 ```toml
+auto_refresh = true
+
 [renderer]
 command = ["diff", "-u", "{old}", "{new}"]
 timeout_ms = 30000

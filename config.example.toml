@@ -1,6 +1,9 @@
 # Check for a new Review release when opening an interactive review.
 update_check = true
 
+# Refresh local reviews automatically when files or revisions change.
+auto_refresh = true
+
 # Default Difftastic renderer, using its Git-compatible invocation for path labels.
 [renderer]
 command = [

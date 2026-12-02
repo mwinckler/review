@@ -48,6 +48,14 @@ pub struct RefreshWorker {
 
 impl RefreshWorker {
     pub fn new(repo: &Repository, comparison: &Comparison) -> Self {
+        Self::with_auto_refresh(repo, comparison, true)
+    }
+
+    pub fn with_auto_refresh(
+        repo: &Repository,
+        comparison: &Comparison,
+        auto_refresh: bool,
+    ) -> Self {
         let (sender, requests) = mpsc::channel();
         let (output, results) = mpsc::channel();
         let (restored, restores) = mpsc::channel();
@@ -56,35 +64,47 @@ impl RefreshWorker {
         let mut watcher = comparison
             .working_tree
             .as_ref()
+            .filter(|_| auto_refresh)
             .map(|snapshot| watch_worktree(repo, &snapshot.objects, &sender));
         // Establish the live baseline before showing the review, preserving a
         // resumed session's pins until a subsequent repository change.
-        let mut observed = match repo.refresh_snapshot(comparison, &mut index, false) {
-            Ok(updated) => updated.unwrap_or_else(|| comparison.clone()),
-            Err(error) => {
-                let error = format!("{error:#}");
-                last_error = Some(error.clone());
-                let _ = output.send(RefreshResult {
-                    manual: false,
-                    revised: false,
-                    snapshot: Err(error),
-                });
-                comparison.clone()
+        let mut observed = if auto_refresh {
+            match repo.refresh_snapshot(comparison, &mut index, false) {
+                Ok(updated) => updated.unwrap_or_else(|| comparison.clone()),
+                Err(error) => {
+                    let error = format!("{error:#}");
+                    last_error = Some(error.clone());
+                    let _ = output.send(RefreshResult {
+                        manual: false,
+                        revised: false,
+                        snapshot: Err(error),
+                    });
+                    comparison.clone()
+                }
             }
+        } else {
+            comparison.clone()
         };
         let repo = repo.clone();
         let wake = sender.clone();
         let thread = thread::spawn(move || {
             'watch: loop {
-                let wait = watcher
-                    .as_ref()
-                    .map_or(Duration::from_secs(1), WorktreeWatch::wait);
-                let first = match requests.recv_timeout(wait) {
-                    Ok(request) => Some(request),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => {
-                        break;
+                let first = if auto_refresh {
+                    let wait = watcher
+                        .as_ref()
+                        .map_or(Duration::from_secs(1), WorktreeWatch::wait);
+                    match requests.recv_timeout(wait) {
+                        Ok(request) => Some(request),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            break;
+                        }
                     }
+                } else {
+                    let Ok(request) = requests.recv() else {
+                        break;
+                    };
+                    Some(request)
                 };
                 let mut manual = false;
                 let mut restore = None;
@@ -113,8 +133,16 @@ impl RefreshWorker {
                 }
                 let revised = revisions.is_some();
                 manual |= revised;
-                if !revised && let Some(watcher) = &mut watcher {
-                    match watcher.take_due(manual || restore.is_some()) {
+                if !revised {
+                    let scan = if let Some(watcher) = &mut watcher {
+                        watcher.take_due(manual || restore.is_some())
+                    } else if auto_refresh {
+                        Some(Scan::ReuseIndex)
+                    } else {
+                        // A manual scan cannot rely on watcher-driven invalidation.
+                        Some(Scan::RebuildIndex)
+                    };
+                    match scan {
                         None => {
                             continue;
                         }
@@ -133,6 +161,7 @@ impl RefreshWorker {
                         let mut index = SnapshotIndex::default();
                         let watcher = working_tree
                             .as_deref()
+                            .filter(|_| auto_refresh)
                             .map(|objects| watch_worktree(&repo, objects, &wake));
                         let comparison = if let Some(objects) = working_tree {
                             repo.include_working_tree_with_index(comparison, &objects, &mut index)?

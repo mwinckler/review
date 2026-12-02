@@ -200,7 +200,7 @@ fn keyboard_help(bindings: &str) -> Paragraph<'static> {
                 "< / >            Extend the selected revision range.",
                 "V                Pick revisions across the comparison.",
                 "B                Edit the base and head of a local review.",
-                "r                Refresh snapshots and keep matching progress.",
+                "r                Manually refresh the review and keep matching progress.",
                 "S                Manage, rename, or forget saved reviews.",
             ],
         ),

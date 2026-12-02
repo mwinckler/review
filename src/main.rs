@@ -658,11 +658,9 @@ fn run(
     let render_clock = Instant::now();
     let mut last_save = Instant::now();
     let updates = config.update_check.then(UpdateCheck::start).flatten();
-    let refresher = app
-        .review
-        .gitlab
-        .is_none()
-        .then(|| RefreshWorker::new(repo, &app.review.comparison));
+    let refresher = app.review.gitlab.is_none().then(|| {
+        RefreshWorker::with_auto_refresh(repo, &app.review.comparison, config.auto_refresh)
+    });
     while !app.quit
         || app.network_busy
         || matches!(app.restore, Some(RestoreState::Applying))

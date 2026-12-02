@@ -17,6 +17,7 @@ pub struct Config {
     pub renderer: RendererConfig,
     pub editor: EditorConfig,
     pub update_check: bool,
+    pub auto_refresh: bool,
     pub keybindings: BTreeMap<String, String>,
     pub plugins: BTreeMap<String, PluginConfig>,
     #[serde(skip)]
@@ -29,6 +30,7 @@ impl Default for Config {
             renderer: RendererConfig::default(),
             editor: EditorConfig::default(),
             update_check: true,
+            auto_refresh: true,
             keybindings: BTreeMap::new(),
             plugins: BTreeMap::new(),
             bindings: HashMap::new(),
