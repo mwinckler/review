@@ -11,8 +11,17 @@ clankerspeak and not worth reading.
 
 ## Install
 
-Build Review with Rust 1.88 or newer. Install the runtime tools for the features
-you use and make their executables available on `PATH`:
+To build and install Review from a checkout, install a C compiler and linker
+with your system package manager, then run:
+
+```sh
+mise install
+mise exec -- cargo install --locked --path .
+```
+
+If you already have Rust 1.88 or newer, you can run `cargo install --locked --path .`
+directly. Install the runtime tools for the features you use and make their
+executables available on `PATH`:
 
 | Feature | Required tools |
 |---|---|
@@ -22,10 +31,6 @@ you use and make their executables available on `PATH`:
 | GitLab commands | [GitLab CLI](https://docs.gitlab.com/cli/) (`glab`). Run `review gitlab login` after installing it. GitLab reviews also use Git to read remotes. |
 | Default editor shortcut | [`xdg-terminal-exec`](https://github.com/Vladimir-csp/xdg-terminal-exec) and a configured terminal emulator. Review uses `$EDITOR`, or [Neovim](https://neovim.io/) if it is unset or blank. |
 | Line-level restores and source-line mapping | Git. Jujutsu line restores also use a POSIX shell and standard system utilities. |
-
-```sh
-cargo install --locked --path .
-```
 
 ## Update Review
 
@@ -876,10 +881,13 @@ Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `la
 
 ## Development
 
+After `mise install`, build and check the project with the pinned tools:
+
 ```sh
-cargo test
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+mise exec -- cargo build --locked
+mise exec -- cargo test --locked
+mise exec -- cargo fmt --check
+mise exec -- cargo clippy --locked --all-targets -- -D warnings
 ```
 
 Integration tests use temporary repositories created through Jujutsu and require
