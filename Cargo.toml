@@ -1,6 +1,6 @@
 [package]
 name = "review"
-version = "0.28.3"
+version = "0.29.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A keyboard-driven, persistent branch review TUI for Git and Jujutsu"
@@ -29,6 +29,7 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting"] }
 toml = "1"
 tui-markdown = { version = "0.3.12", default-features = false }
+unicode-segmentation = "1"
 url = "2"
 
 [dev-dependencies]

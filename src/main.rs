@@ -49,6 +49,7 @@ impl Drop for InputModes {
         let _ = crossterm::execute!(
             io::stdout(),
             event::PopKeyboardEnhancementFlags,
+            event::DisableMouseCapture,
             event::DisableBracketedPaste
         );
     }
@@ -481,14 +482,15 @@ fn main() -> Result<()> {
     let editor = EditorWorker::new(config.editor.clone(), store.directory.join("snapshots"));
     let mut gitlab_worker = GitLabWorker::default();
     let mut result = ratatui::run(|terminal| {
+        let _input_modes = InputModes;
         crossterm::execute!(
             io::stdout(),
             event::EnableBracketedPaste,
+            event::EnableMouseCapture,
             event::PushKeyboardEnhancementFlags(
                 event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
             )
         )?;
-        let _input_modes = InputModes;
         run(
             terminal,
             &repo,
@@ -619,6 +621,7 @@ fn install_diff_preview(
     preview: DiffPreview,
     page: usize,
 ) -> (Text<'static>, usize) {
+    app.clear_diff_text_selection();
     if app.has_multiple_picked_revisions() {
         app.hunks.clear();
         app.source_lines.clear();
@@ -710,6 +713,7 @@ fn run(
                 app.revision_range(),
             );
             if requested.as_ref() != Some(&key) {
+                app.clear_diff_text_selection();
                 let same_preview = requested.as_ref().is_some_and(|previous| {
                     previous.0 == key.0
                         && previous.1.inline == options.inline
@@ -763,6 +767,7 @@ fn run(
                 requested = Some(key);
             }
         } else if app.review.view.active.is_empty() {
+            app.clear_diff_text_selection();
             folder = None;
             app.rendering = false;
             app.render_failed = false;
@@ -911,6 +916,7 @@ fn run(
                         && (!app.network_busy || App::is_quit_key(key)) =>
                 {
                     app.message.clear();
+                    app.clear_diff_text_selection();
                     let previous_heatmap = app.review.view.tree_heatmap;
                     let picker_open = app.revision_picker_open();
                     let keys = if App::is_quit_key(key)
@@ -1000,6 +1006,25 @@ fn run(
                     redraw = true;
                 }
                 Event::Resize(_, _) => {
+                    app.clear_diff_text_selection();
+                    redraw = true;
+                }
+                Event::Mouse(mouse)
+                    if !app.quit
+                        && !app.network_busy
+                        && mouse.kind != event::MouseEventKind::Moved =>
+                {
+                    if let Some(text) =
+                        app.handle_diff_mouse(mouse, panes.diff_viewport(app), &diff)
+                    {
+                        app.message = match crossterm::execute!(
+                            io::stdout(),
+                            CopyToClipboard::to_clipboard_from(text.as_bytes())
+                        ) {
+                            Ok(()) => "Copied diff text.".into(),
+                            Err(error) => format!("Clipboard: {error}"),
+                        };
+                    }
                     redraw = true;
                 }
                 Event::Paste(_) if app.revision_picker_open() => {}

@@ -284,6 +284,94 @@ struct Gutter {
     end: usize,
 }
 
+pub(crate) struct DiffTextPart {
+    pub columns: Range<usize>,
+    pub bytes: Range<usize>,
+    pub continuation: bool,
+}
+
+pub(crate) fn diff_text_part(
+    line: &Line<'_>,
+    text: &str,
+    next: Option<&Line<'_>>,
+    source: Option<&SourceLine>,
+    side: DiffSide,
+    inline: bool,
+) -> Option<DiffTextPart> {
+    let gutters = gutters(line);
+    let (start, end, continuation) = match gutters.as_slice() {
+        [left, right] if right.offset > left.end => {
+            let (gutter, end) = match side {
+                DiffSide::Old => (left, right.offset),
+                DiffSide::New => (right, text.len()),
+            };
+            if gutter.number.is_some() && source?.number(side).is_none() {
+                return None;
+            }
+            let content = &text[gutter.end..end];
+            let continuation = gutter.number.is_none();
+            if continuation
+                && (gutter.changed != Some(side) && gutter.changed.is_some()
+                    || content.trim_matches(' ').is_empty())
+            {
+                return None;
+            }
+            let content = if side == DiffSide::Old {
+                // The right gutter follows two spaces and left-column alignment padding.
+                if next.is_some_and(has_left_continuation) {
+                    content.strip_suffix("  ").unwrap_or(content)
+                } else {
+                    content.trim_end_matches(' ')
+                }
+            } else {
+                content
+            };
+            (gutter.end, gutter.end + content.len(), continuation)
+        }
+        [first, rest @ ..] => {
+            let start = rest.last().unwrap_or(first).end;
+            source?.number(side)?;
+            let start = if inline && first.offset == 0 && text[start..].starts_with("   ") {
+                start + 3
+            } else {
+                start
+            };
+            (start, text.len(), false)
+        }
+        [] if text.starts_with(['+', '-', ' ']) => {
+            source?.number(side)?;
+            (1, text.len(), false)
+        }
+        [] => return None,
+    };
+    let column = Span::raw(&text[..start]).width();
+    Some(DiffTextPart {
+        columns: column..column + Span::raw(&text[start..end]).width(),
+        bytes: start..end,
+        continuation,
+    })
+}
+
+fn has_left_continuation(line: &Line<'_>) -> bool {
+    let gutters = gutters(line);
+    let [left, right] = gutters.as_slice() else {
+        return false;
+    };
+    left.number.is_none()
+        && left.end < right.offset
+        && !line.to_string()[left.end..right.offset]
+            .trim_matches(' ')
+            .is_empty()
+}
+
+pub(crate) fn gutters_for_split(line: &Line<'_>) -> Option<usize> {
+    let gutters = gutters(line);
+    let [left, right] = gutters.as_slice() else {
+        return None;
+    };
+    (right.offset > left.end).then(|| Span::raw(&line.to_string()[..right.offset]).width())
+}
+
 impl Gutter {
     fn side(&self, change: &Change) -> DiffSide {
         if let Some(side) = self.changed {

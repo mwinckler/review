@@ -552,6 +552,11 @@ current file selected.
 Press `Y` (`Shift-y`) from either pane to copy the highlighted file or folder's
 absolute path using the terminal's OSC 52 clipboard support.
 
+Drag across source text in the diff pane and release to copy it. In a
+side-by-side diff, the drag stays on the old or new side where it started, even
+across wrapped lines. Copying uses OSC 52. Hold `Shift` to use your terminal's
+own selection when it supports that override.
+
 Search and filtering are case-insensitive. Directory counts show progress across
 their changed files. Pressing `Space` on a folder in the tree marks all its changed
 files viewed, including nested files and files hidden by filters or collapsed folders.

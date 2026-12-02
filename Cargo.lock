@@ -1652,7 +1652,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "review"
-version = "0.28.3"
+version = "0.29.0"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -1676,6 +1676,7 @@ dependencies = [
  "time",
  "toml",
  "tui-markdown",
+ "unicode-segmentation",
  "url",
 ]
 

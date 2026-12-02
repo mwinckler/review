@@ -6,6 +6,7 @@ use std::{
 use crate::{
     comment_dialog::{CommentAction, CommentDialog, LineSelection},
     comments::DiffSide,
+    diff_selection::DiffTextSelection,
     gitlab_ui::SubmissionDialog,
     gitlab_worker::GitLabJob,
     hunks::{Hunk, HunkLocation, SourceLine},
@@ -120,6 +121,7 @@ pub struct App {
     pub hunk_selection: Option<HunkLocation>,
     pub editor_requested: bool,
     pub copy_path_requested: bool,
+    pub(crate) diff_text_selection: Option<DiffTextSelection>,
     pub restore: Option<RestoreState>,
     pub rendering: bool,
     pub rendering_rows: Vec<Range<usize>>,
@@ -187,6 +189,7 @@ impl App {
             hunk_selection: None,
             editor_requested: false,
             copy_path_requested: false,
+            diff_text_selection: None,
             restore: None,
             rendering: false,
             rendering_rows: Vec::new(),
@@ -1792,6 +1795,12 @@ impl App {
             .vertical
             .saturating_add_signed(amount)
             .min(lines.saturating_sub(page));
+    }
+
+    pub(crate) fn scroll_diff_with_mouse(&mut self, amount: isize, page: usize, lines: usize) {
+        self.diff_scroll_mode = DiffScrollMode::KeepCursorVisible;
+        self.scroll_diff(amount, page, lines);
+        self.dirty = true;
     }
 
     fn scroll_diff_horizontally(&mut self, amount: i16) {

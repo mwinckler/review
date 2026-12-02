@@ -4,6 +4,7 @@ pub mod comment_dialog;
 pub mod comments;
 mod comments_pane;
 pub mod config;
+mod diff_selection;
 mod diff_tool;
 pub mod editor;
 mod git_index;

@@ -35,6 +35,17 @@ pub struct Panes {
     footer: Rect,
 }
 
+impl Panes {
+    pub fn diff_viewport(&self, app: &App) -> Rect {
+        let mut viewport = Block::bordered().inner(self.diff);
+        if app.revisions.is_some() && viewport.height > 0 {
+            viewport.y += 1;
+            viewport.height -= 1;
+        }
+        viewport
+    }
+}
+
 pub fn panes(area: Rect, app: &App) -> Panes {
     let mr_height = u16::from(app.review.gitlab.is_some());
     let picker_height = app
@@ -863,16 +874,12 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             .border_style(border(app.focus == Focus::Diff));
         let inner = block.inner(panes.diff);
         frame.render_widget(block, panes.diff);
-        let [filter, viewport] = Layout::vertical([
-            Constraint::Length(u16::from(app.revisions.is_some())),
-            Constraint::Min(0),
-        ])
-        .areas(inner);
+        let viewport = panes.diff_viewport(app);
         if let Some(range) = app.revision_range_label() {
             frame.render_widget(
                 Paragraph::new(format!("Only showing changes from {range}"))
                     .style(Style::default().fg(Color::Yellow)),
-                filter,
+                Rect::new(inner.x, inner.y, inner.width, viewport.y - inner.y),
             );
         }
         let waiting = app.waiting_for_preview();
@@ -1027,6 +1034,24 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     Span::styled("●", Style::default().fg(Color::Magenta)),
                     Rect::new(panes.diff.x, y, 1, 1),
                 );
+            }
+        }
+        for row in position.vertical..position.vertical + height {
+            if let Some(columns) = app.selected_diff_columns(diff, row) {
+                let start = columns.start.saturating_sub(position.horizontal as usize);
+                let end = columns.end.saturating_sub(position.horizontal as usize);
+                let width = viewport.width as usize;
+                if start < width && end > start {
+                    frame.buffer_mut().set_style(
+                        Rect::new(
+                            viewport.x + start as u16,
+                            viewport.y + (row - position.vertical) as u16,
+                            (end.min(width) - start) as u16,
+                            1,
+                        ),
+                        Style::default().bg(Color::Rgb(62, 74, 102)),
+                    );
+                }
             }
         }
         if !waiting && !viewport.is_empty() && diff.lines.len() > height {
