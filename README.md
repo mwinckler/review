@@ -4,7 +4,7 @@ A keyboard-driven branch review TUI built with Rust and Ratatui. Browse a file
 tree, read syntax-aware diffs from [Difftastic](https://difftastic.wilfred.me.uk/),
 mark files viewed, and pick up where you left off.
 
-![The demo opens Review with `review master..pace`, toggles the tree heatmap with `T`, saves a line comment, marks a file viewed, and resumes the review.](./review-demo.webp)
+![The demo opens Review with `review master..pace`, toggles the heatmap with `T`, saves a line comment, resumes the review, and scrolls through All changes while marking files viewed.](./review-demo.webp)
 
 ## Install
 
