@@ -560,6 +560,9 @@ side-by-side diff, the drag stays on the old or new side where it started, even
 across wrapped lines. Copying uses OSC 52. Hold `Shift` to use your terminal's
 own selection when it supports that override.
 
+Use the mouse wheel over the tree to browse files while keeping the current
+selection and diff. Scroll over the diff to move through its contents.
+
 Search and filtering are case-insensitive. Directory counts show progress across
 their changed files. Pressing `Space` on a folder in the tree marks all its changed
 files viewed, including nested files and files hidden by filters or collapsed folders.

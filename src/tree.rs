@@ -60,9 +60,11 @@ impl Row {
 }
 
 pub fn visible_range(rows: usize, selection: usize, height: usize) -> Range<usize> {
-    let offset = selection
-        .saturating_sub(height / 2)
-        .min(rows.saturating_sub(height));
+    visible_range_at(rows, selection.saturating_sub(height / 2), height)
+}
+
+pub(crate) fn visible_range_at(rows: usize, offset: usize, height: usize) -> Range<usize> {
+    let offset = offset.min(rows.saturating_sub(height));
     offset..offset.saturating_add(height).min(rows)
 }
 

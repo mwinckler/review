@@ -1012,9 +1012,7 @@ fn run(
                         && !app.network_busy
                         && mouse.kind != event::MouseEventKind::Moved =>
                 {
-                    if let Some(text) =
-                        app.handle_diff_mouse(mouse, panes.diff_viewport(app), &diff)
-                    {
+                    if let Some(text) = app.handle_mouse(mouse, &panes, &diff) {
                         app.message = match crossterm::execute!(
                             io::stdout(),
                             CopyToClipboard::to_clipboard_from(text.as_bytes())

@@ -609,20 +609,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     if panes.tree.width > 0 {
         let height = panes.tree.height.saturating_sub(2) as usize;
         let width = panes.tree.width.saturating_sub(2) as usize;
-        let diff_file =
-            if app.focus != Focus::Tree && !app.file_headings.is_empty() && !viewport.is_empty() {
-                let diff_rows = position.vertical..position.vertical + viewport.height as usize;
-                let row = app
-                    .diff_cursor_row()
-                    .filter(|row| diff_rows.contains(row))
-                    .unwrap_or(diff_rows.start);
-                app.file_heading_at(row)
-                    .and_then(|heading| app.rows.iter().position(|row| row.path == heading.path))
-            } else {
-                None
-            };
-        let visible =
-            tree::visible_range(app.rows.len(), diff_file.unwrap_or(app.selection), height);
+        let (visible, diff_file) = app.tree_view(height, viewport);
         let offset = visible.start;
         let file_heat_range = file_counts
             .filter(|_| app.review.view.tree_heatmap)

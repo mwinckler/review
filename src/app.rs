@@ -17,9 +17,10 @@ use crate::{
     session_dialog::{SessionAction, SessionDialog},
     state::{FolderPosition, Position, Review},
     tree::{self, Row},
+    ui::Panes,
     vcs::{Backend, Change, Comparison, LineCounts, Repository, Revision},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, text::Text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +151,7 @@ pub struct App {
     hunk_actions: VecDeque<HunkNavigation>,
     pending_heading: Option<(String, usize)>,
     folder_restore: Option<Position>,
+    tree_scroll_offset: Option<usize>,
     diff_scroll_mode: DiffScrollMode,
     horizontal_scroll_limit: u16,
     prefix: Option<(char, Option<usize>)>,
@@ -218,6 +220,7 @@ impl App {
             hunk_actions: VecDeque::new(),
             pending_heading: None,
             folder_restore: None,
+            tree_scroll_offset: None,
             diff_scroll_mode: DiffScrollMode::FollowCursor,
             horizontal_scroll_limit: 0,
             prefix: None,
@@ -266,6 +269,7 @@ impl App {
             .as_ref()
             .is_none_or(|(path, _)| self.review.view.active != *path)
         {
+            self.tree_scroll_offset = None;
             self.restore_pending_folder_position();
             self.clear_revision_filter();
             self.clear_preview();
@@ -278,6 +282,39 @@ impl App {
             self.active = None;
             self.review.view.active.clear();
         }
+    }
+
+    pub(crate) fn tree_view(
+        &self,
+        height: usize,
+        diff_viewport: Rect,
+    ) -> (Range<usize>, Option<usize>) {
+        let diff_file = if self.focus == Focus::Tree
+            || self.file_headings.is_empty()
+            || diff_viewport.is_empty()
+        {
+            None
+        } else {
+            let top = self
+                .review
+                .view
+                .positions
+                .get(&self.review.view.active)
+                .map_or(0, |position| position.vertical);
+            let diff_rows = top..top + diff_viewport.height as usize;
+            let row = self
+                .diff_cursor_row()
+                .filter(|row| diff_rows.contains(row))
+                .unwrap_or(top);
+            self.file_heading_at(row)
+                .and_then(|heading| self.rows.iter().position(|row| row.path == heading.path))
+        };
+        let visible = if let Some(offset) = self.tree_scroll_offset {
+            tree::visible_range_at(self.rows.len(), offset, height)
+        } else {
+            tree::visible_range(self.rows.len(), diff_file.unwrap_or(self.selection), height)
+        };
+        (visible, diff_file)
     }
 
     pub fn position(&mut self) -> &mut Position {
@@ -896,6 +933,49 @@ impl App {
         self.focus = Focus::Diff;
     }
 
+    pub fn handle_mouse(
+        &mut self,
+        event: MouseEvent,
+        panes: &Panes,
+        diff: &Text<'_>,
+    ) -> Option<String> {
+        if self.help
+            || self.searching
+            || self.flash.is_some()
+            || self.session_dialog.is_some()
+            || self.revision_dialog.is_some()
+            || self.revision_picker_open()
+            || self.restore.is_some()
+            || self.comments_overview_open()
+            || self.comment_editor_active()
+            || self.focus == Focus::Comments && self.submission_dialog.is_some()
+        {
+            self.clear_diff_text_selection();
+            return None;
+        }
+        let viewport = panes.diff_viewport(self);
+        let amount = match event.kind {
+            MouseEventKind::ScrollUp => -3,
+            MouseEventKind::ScrollDown => 3,
+            _ => return self.handle_diff_mouse(event, viewport, diff),
+        };
+        let pointer = ratatui::layout::Position::new(event.column, event.row);
+        let tree_height = panes.tree.height.saturating_sub(2) as usize;
+        if tree_height > 0 && panes.tree.contains(pointer) {
+            let (visible, _) = self.tree_view(tree_height, viewport);
+            let offset = visible
+                .start
+                .saturating_add_signed(amount)
+                .min(self.rows.len().saturating_sub(tree_height));
+            if offset != visible.start {
+                self.tree_scroll_offset = Some(offset);
+            }
+        } else if !self.rendering && !self.render_failed && viewport.contains(pointer) {
+            self.scroll_diff_with_mouse(amount, viewport.height as usize, diff.lines.len());
+        }
+        None
+    }
+
     pub fn handle_key(
         &mut self,
         key: KeyEvent,
@@ -915,6 +995,7 @@ impl App {
             picker.handle_key(key, page);
             return;
         }
+        self.tree_scroll_offset = None;
         let before = self.folder_navigation();
         let cursor = self.diff_cursor_row();
         self.handle_input(key, page, diff_lines, terminal_width);
@@ -1797,9 +1878,16 @@ impl App {
             .min(lines.saturating_sub(page));
     }
 
-    pub(crate) fn scroll_diff_with_mouse(&mut self, amount: isize, page: usize, lines: usize) {
+    fn scroll_diff_with_mouse(&mut self, amount: isize, page: usize, lines: usize) {
         self.diff_scroll_mode = DiffScrollMode::KeepCursorVisible;
+        let top = self.position().vertical;
         self.scroll_diff(amount, page, lines);
+        if !self.file_headings.is_empty()
+            && self.focus != Focus::Tree
+            && top != self.position().vertical
+        {
+            self.tree_scroll_offset = None;
+        }
         self.dirty = true;
     }
 

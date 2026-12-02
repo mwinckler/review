@@ -8,7 +8,7 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
-    app::{App, Focus},
+    app::App,
     comments::DiffSide,
     hunks::{self, DiffTextPart, SourceLine},
 };
@@ -30,26 +30,13 @@ impl App {
         self.diff_text_selection = None;
     }
 
-    pub fn handle_diff_mouse(
+    pub(crate) fn handle_diff_mouse(
         &mut self,
         event: MouseEvent,
         viewport: Rect,
         diff: &Text<'_>,
     ) -> Option<String> {
-        if viewport.is_empty()
-            || self.rendering
-            || self.render_failed
-            || self.help
-            || self.searching
-            || self.flash.is_some()
-            || self.session_dialog.is_some()
-            || self.revision_dialog.is_some()
-            || self.revision_picker_open()
-            || self.restore.is_some()
-            || self.comments_overview_open()
-            || self.comment_editor_active()
-            || self.focus == Focus::Comments && self.submission_dialog.is_some()
-        {
+        if viewport.is_empty() || self.rendering || self.render_failed {
             self.clear_diff_text_selection();
             return None;
         }
@@ -79,14 +66,6 @@ impl App {
                 let mut selection = self.diff_text_selection.take()?;
                 selection.end = point;
                 return selection.copy(self, diff);
-            }
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
-                let amount = if event.kind == MouseEventKind::ScrollDown {
-                    3
-                } else {
-                    -3
-                };
-                self.scroll_diff_with_mouse(amount, viewport.height as usize, diff.lines.len());
             }
             _ => {}
         }
