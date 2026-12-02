@@ -29,16 +29,24 @@ cargo install --locked --path .
 ```sh
 review update --check  # Compare the installed version with the latest stable release.
 review update --notes  # Read the latest stable release notes without installing it.
-review update          # Build and install that release with Cargo.
+review update          # Choose a prebuilt binary or build from source when both are available.
+review update --binary # Install the verified prebuilt binary without prompting.
+review update --source # Build and install with Cargo without prompting.
 ```
 
 Run these commands from any directory. Updates come from stable `vX.Y.Z` tags
 in [Review's upstream repository](https://github.com/mwinckler/review) and
-require Git. To install an update, put Cargo and a compatible Rust toolchain on
-`PATH`. Review uses the existing Cargo install root, including a custom
-`--root`. If you installed Review through a package manager, upgrade it through
-that manager. `--notes` uses `curl` to read the GitHub Release for the tag and
-prints its web link.
+require Git. On x86-64 Linux, `review update` offers the statically linked binary
+when the release has one and `curl` is available. It checks the download against
+GitHub's SHA-256 digest and confirms that the binary runs before replacing the
+installed copy. With no compatible asset or no interactive terminal, it defaults
+to the source build, which requires Cargo and a compatible Rust toolchain.
+
+Both methods use the existing Cargo install root, including a custom `--root`.
+`review --version` reports the installed version; Cargo's installation record
+continues to report the last source build. If you installed Review through a
+package manager, upgrade it through that manager. `--notes` uses `curl` to read
+the GitHub Release for the tag and prints its web link.
 
 For a fresh Cargo install, substitute a published release tag for `vX.Y.Z`:
 
@@ -856,8 +864,10 @@ previews, key aliases, and terminal restoration.
 ### Publish a release
 
 Set the new version in `Cargo.toml` and `Cargo.lock` and put the release commit
-on `master`. The publisher requires Python 3.11 or newer, Jujutsu with tag push
-support, and GitHub CLI (`gh`). Push `master` to `origin` before publishing.
+on `master`. On the x86-64 Linux publishing machine, install Python 3.11 or
+newer, Jujutsu with tag push support, GitHub CLI (`gh`), `readelf`, and the
+Rust musl target (`rustup target add x86_64-unknown-linux-musl`). Push `master`
+to `origin` before publishing.
 
 For token-based authentication, create a fine-grained GitHub token scoped to
 `mwinckler/review` with **Contents: Read and write**. On Linux, store it in your
@@ -886,9 +896,11 @@ scripts/publish-release.py X.Y.Z --notes-file release-notes/vX.Y.Z.md --dry-run
 scripts/publish-release.py X.Y.Z --notes-file release-notes/vX.Y.Z.md
 ```
 
-The script pushes the `vX.Y.Z` tag and creates its GitHub Release. For subsequent
-releases, omit `--notes-file` to generate notes from the commit summaries since
-the previous stable tag. Run `--dry-run` to preview the notes using the locally
-known upstream tags. If GitHub Release creation fails after the tag is pushed,
-rerun the same command while `master` still points to that release commit.
+The script builds the static x86-64 Linux executable from the release commit in
+a temporary workspace, then pushes the `vX.Y.Z` tag and creates its GitHub
+Release with the binary attached. For subsequent releases, omit `--notes-file`
+to generate notes from the commit summaries since the previous stable tag.
+Run `--dry-run` to preview the notes and asset name using the locally known
+upstream tags. If GitHub Release creation fails after the tag is pushed, rerun
+the same command while `master` still points to that release commit.
 Run `unset GH_TOKEN` when you finish publishing.

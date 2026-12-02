@@ -136,6 +136,12 @@ enum Commands {
         /// Show the latest stable release notes.
         #[arg(long, conflicts_with = "check")]
         notes: bool,
+        /// Install the prebuilt binary without prompting.
+        #[arg(long, conflicts_with_all = ["check", "notes", "source"])]
+        binary: bool,
+        /// Build and install with Cargo without prompting.
+        #[arg(long, conflicts_with_all = ["check", "notes"])]
+        source: bool,
     },
 }
 
@@ -182,8 +188,21 @@ fn main() -> Result<()> {
     {
         Cli::command().error(clap::error::ErrorKind::ArgumentConflict, "Startup commands cannot be used with local comparison or session-management options").exit();
     }
-    if let Some(Commands::Update { check, notes }) = &cli.command {
-        return update::run(*check, *notes);
+    if let Some(Commands::Update {
+        check,
+        notes,
+        binary,
+        source,
+    }) = &cli.command
+    {
+        let method = if *binary {
+            update::InstallMethod::Binary
+        } else if *source {
+            update::InstallMethod::Source
+        } else {
+            update::InstallMethod::Ask
+        };
+        return update::run(*check, *notes, method);
     }
     if let Some(Commands::Gitlab(args)) = &cli.command
         && let Some(GitLabCommand::Login { web, device }) = args.command

@@ -2,8 +2,11 @@
 """Publish a stable Review release from master."""
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -14,12 +17,15 @@ WEB = f"https://github.com/{REPO}"
 STABLE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MASTER = "bookmarks(exact:master)"
 REMOTE_MASTER = "remote_bookmarks(exact:master, exact:origin)"
+LINUX_TARGET = "x86_64-unknown-linux-musl"
+BINARY_ASSET = f"review-{LINUX_TARGET}"
 
 
-def run(*args, capture=False, input=None):
+def run(*args, capture=False, input=None, cwd=ROOT, env=None):
     return subprocess.run(
         args,
-        cwd=ROOT,
+        cwd=cwd,
+        env=env,
         text=True,
         check=True,
         stdout=subprocess.PIPE if capture else None,
@@ -27,9 +33,10 @@ def run(*args, capture=False, input=None):
     ).stdout
 
 
-def jj(*args, capture=False):
+def jj(*args, capture=False, ignore_working_copy=True):
+    flags = ["--ignore-working-copy"] if ignore_working_copy else []
     return run(
-        "jj", "--color", "never", "--no-pager", "--ignore-working-copy",
+        "jj", "--color", "never", "--no-pager", *flags,
         *args, capture=capture,
     )
 
@@ -66,6 +73,37 @@ def generate_notes(previous, previous_commit, target, tag):
     if not subjects:
         raise ValueError(f"Master contains no changes since {previous}.")
     return f"## What changed\n\n{subjects}\n\n[Full changelog]({WEB}/compare/{previous}...{tag})"
+
+
+def build_binary(target, version, directory):
+    workspace = directory / "source"
+    name = directory.name
+    jj(
+        "workspace", "add", "--no-colocate", "--sparse-patterns", "full",
+        "--name", name, "--revision", target, workspace,
+        ignore_working_copy=False,
+    )
+    try:
+        build = directory / "target"
+        flags = "-C\x1ftarget-cpu=x86-64\x1f-C\x1ftarget-feature=+crt-static"
+        run(
+            "cargo", "build", "--locked", "--release", "--bin", "review",
+            "--target", LINUX_TARGET, "--target-dir", build,
+            cwd=workspace,
+            env={**os.environ, "CARGO_ENCODED_RUSTFLAGS": flags, "REVIEW_RELEASE_BINARY": "1"},
+        )
+        binary = build / LINUX_TARGET / "release" / "review"
+        elf = run(
+            "readelf", "-l", "-d", "-W", binary,
+            capture=True, env={**os.environ, "LC_ALL": "C"},
+        )
+        if re.search(r"\bINTERP\b|\(NEEDED\)", elf):
+            raise ValueError("The release binary must be statically linked.")
+        if run(binary, "--version", capture=True).strip() != f"review {version}":
+            raise ValueError(f"The release binary must report Review {version}.")
+        return Path(shutil.copy2(binary, directory / BINARY_ASSET))
+    finally:
+        jj("workspace", "forget", name)
 
 
 def publish(args):
@@ -125,18 +163,21 @@ def publish(args):
     else:
         notes = generate_notes(previous, previous_commit, target, tag)
     if args.dry_run:
-        print(f"Release {tag} from master ({target}):\n\n{notes}")
+        print(f"Release {tag} from master ({target}) with asset {BINARY_ASSET}:\n\n{notes}")
         return
 
     run("gh", "auth", "status", "--hostname", "github.com", "--active")
-    if tag not in tags:
-        if not local_tag:
-            jj("tag", "set", tag, "-r", target)
-        jj("git", "push", "--remote", "origin", "--tag", tag)
-    run(
-        "gh", "release", "create", tag, "--repo", f"github.com/{REPO}", "--verify-tag",
-        "--title", f"Review {args.version}", "--notes-file", "-", input=f"{notes}\n",
-    )
+    with tempfile.TemporaryDirectory(prefix="review-release-") as temporary:
+        binary = build_binary(target, args.version, Path(temporary))
+        if tag not in tags:
+            if not local_tag:
+                jj("tag", "set", tag, "-r", target)
+            jj("git", "push", "--remote", "origin", "--tag", tag)
+        run(
+            "gh", "release", "create", tag, binary, "--repo", f"github.com/{REPO}",
+            "--verify-tag", "--title", f"Review {args.version}", "--notes-file", "-",
+            input=f"{notes}\n",
+        )
 
 
 def main():

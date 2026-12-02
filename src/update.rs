@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     env,
     fs::{self, File, OpenOptions},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -17,6 +18,7 @@ use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{command, ui};
 
@@ -24,8 +26,18 @@ const UPSTREAM: &str = env!("CARGO_PKG_REPOSITORY");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(5);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(90);
+const MAX_BINARY_SIZE: usize = 32 * 1024 * 1024;
+const BINARY_ASSET: &str = "review-x86_64-unknown-linux-musl";
+const RELEASE_BINARY: bool = option_env!("REVIEW_RELEASE_BINARY").is_some();
 
-pub fn run(check: bool, notes: bool) -> Result<()> {
+pub enum InstallMethod {
+    Ask,
+    Binary,
+    Source,
+}
+
+pub fn run(check: bool, notes: bool, method: InstallMethod) -> Result<()> {
     let Some(latest) = latest_release(&|| false)? else {
         println!("No stable releases are published. You are running Review {CURRENT}.");
         return Ok(());
@@ -50,29 +62,93 @@ pub fn run(check: bool, notes: bool) -> Result<()> {
              `cargo install --locked --git {UPSTREAM} --tag v{latest} review`."
         )
     })?;
-    let directory = tempfile::tempdir().context("creating a directory for the Cargo update")?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join(".review-update.lock"))?;
+    FileExt::try_lock_exclusive(&lock)
+        .context("Could not lock this Review installation for updating.")?;
+    let asset = match method {
+        InstallMethod::Binary => Some(binary_asset(&latest)?),
+        InstallMethod::Ask if io::stdin().is_terminal() && io::stderr().is_terminal() => {
+            match binary_asset(&latest) {
+                Ok(asset) => match choose_install_method(&latest)? {
+                    Some(InstallMethod::Binary) => Some(asset),
+                    Some(_) => None,
+                    None => {
+                        println!("Update canceled.");
+                        return Ok(());
+                    }
+                },
+                Err(error) => {
+                    eprintln!(
+                        "Prebuilt update unavailable: {error:#}\nBuilding from source instead."
+                    );
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
     eprintln!("Updating Review from {CURRENT} to {latest}…");
-    let status = command::launch(
-        Command::new("cargo")
-            .current_dir(directory.path())
-            .args(["install", "--locked", "--root"])
-            .arg(root)
-            .args(["--git", UPSTREAM, "--tag", &format!("v{latest}"), "review"]),
-        None,
-        Command::status,
-    )?;
+    if let Some(asset) = asset {
+        install_binary(&root, &latest, &asset)?;
+    } else {
+        install_source(&root, &latest)?;
+    }
+    println!("Updated Review to {latest}.");
+    Ok(())
+}
+
+fn choose_install_method(version: &Version) -> Result<Option<InstallMethod>> {
+    loop {
+        eprint!("Install Review {version} from a prebuilt binary or build from source? [B/s/q] ");
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        if io::stdin().read_line(&mut answer)? == 0 {
+            return Ok(None);
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "" | "b" | "binary" => return Ok(Some(InstallMethod::Binary)),
+            "s" | "source" => return Ok(Some(InstallMethod::Source)),
+            "q" | "quit" => return Ok(None),
+            _ => eprintln!("Enter b for binary, s for source, or q to cancel."),
+        }
+    }
+}
+
+fn install_source(root: &Path, latest: &Version) -> Result<()> {
+    let directory = tempfile::tempdir().context("creating a directory for the Cargo update")?;
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(directory.path())
+        .args(["install", "--locked", "--root"])
+        .arg(root)
+        .args(["--git", UPSTREAM, "--tag", &format!("v{latest}"), "review"]);
+    // Cargo still records the last source installation after a binary update.
+    if RELEASE_BINARY {
+        cargo.arg("--force");
+    }
+    let status = command::launch(&mut cargo, None, Command::status)?;
     ensure!(
         status.success(),
         "Cargo could not update Review ({status})."
     );
-    println!("Updated Review to {latest}.");
     Ok(())
 }
 
 fn show_notes(version: &Version) -> Result<()> {
     let repository = UPSTREAM.trim_end_matches(".git");
     let web = format!("{repository}/releases/tag/v{version}");
-    let body = fetch_notes(repository, version)
+    let body = fetch_release(version)
+        .and_then(|release| {
+            release
+                .body
+                .filter(|body| !body.trim().is_empty())
+                .context("GitHub returned an empty release description.")
+        })
         .with_context(|| format!("Could not show the notes for Review {version}. See {web}."))?;
     println!("Release notes for Review {version}: {web}\n");
     for line in body.trim().lines() {
@@ -81,31 +157,55 @@ fn show_notes(version: &Version) -> Result<()> {
     Ok(())
 }
 
-fn fetch_notes(repository: &str, version: &Version) -> Result<String> {
-    #[derive(Deserialize)]
-    struct Release {
-        body: Option<String>,
-    }
+#[derive(Deserialize)]
+struct Release {
+    body: Option<String>,
+    #[serde(default)]
+    assets: Vec<ReleaseAsset>,
+}
 
-    let slug = repository
+#[derive(Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    size: usize,
+    state: String,
+    digest: Option<String>,
+}
+
+fn fetch_release(version: &Version) -> Result<Release> {
+    let slug = UPSTREAM
+        .trim_end_matches(".git")
         .strip_prefix("https://github.com/")
         .context("Expected a GitHub repository URL.")?;
     let api = format!("https://api.github.com/repos/{slug}/releases/tags/v{version}");
-    let output = command::output_with_timeout(
-        Command::new("curl").args([
-            "--disable",
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--max-time",
-            &TIMEOUT.as_secs().to_string(),
-            "--header",
-            "Accept: application/vnd.github+json",
-            "--url",
-            &api,
-        ]),
-        None,
+    let bytes = fetch(
+        &api,
+        &["--header", "Accept: application/vnd.github+json"],
         TIMEOUT,
+    )?;
+    serde_json::from_slice(&bytes).context("Reading GitHub release information")
+}
+
+fn fetch(url: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>> {
+    let output = command::output_with_timeout(
+        Command::new("curl")
+            .args([
+                "--disable",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                &timeout.as_secs().to_string(),
+                "--url",
+                url,
+            ])
+            .args(args),
+        None,
+        timeout,
         || false,
     )?;
     ensure!(
@@ -114,11 +214,82 @@ fn fetch_notes(repository: &str, version: &Version) -> Result<String> {
         output.status,
         ui::display_path(String::from_utf8_lossy(&output.stderr).trim())
     );
-    let release: Release = serde_json::from_slice(&output.stdout)?;
-    release
-        .body
-        .filter(|body| !body.trim().is_empty())
-        .context("GitHub returned an empty release description.")
+    Ok(output.stdout)
+}
+
+fn binary_asset(version: &Version) -> Result<ReleaseAsset> {
+    ensure!(
+        cfg!(all(target_os = "linux", target_arch = "x86_64")),
+        "Prebuilt Review releases require x86-64 Linux."
+    );
+    fetch_release(version)?
+        .assets
+        .into_iter()
+        .find(|asset| {
+            asset.name == BINARY_ASSET
+                && asset.state == "uploaded"
+                && (1..=MAX_BINARY_SIZE).contains(&asset.size)
+                && asset
+                    .digest
+                    .as_deref()
+                    .and_then(|digest| digest.strip_prefix("sha256:"))
+                    .is_some_and(|digest| {
+                        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+        })
+        .with_context(|| format!("Review {version} has no verified prebuilt Linux binary."))
+}
+
+fn install_binary(root: &Path, version: &Version, asset: &ReleaseAsset) -> Result<()> {
+    let repository = UPSTREAM.trim_end_matches(".git");
+    let url = format!("{repository}/releases/download/v{version}/{BINARY_ASSET}");
+    let bytes = fetch(
+        &url,
+        &["--location", "--max-filesize", &asset.size.to_string()],
+        DOWNLOAD_TIMEOUT,
+    )
+    .context("Downloading the prebuilt Review binary")?;
+    ensure!(
+        bytes.len() == asset.size,
+        "The downloaded Review binary size does not match the release asset."
+    );
+    let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+    ensure!(
+        asset
+            .digest
+            .as_deref()
+            .is_some_and(|expected| expected.eq_ignore_ascii_case(&digest)),
+        "The downloaded Review binary failed SHA-256 verification."
+    );
+
+    let bin = root.join("bin");
+    let mut staged = tempfile::NamedTempFile::new_in(&bin)?;
+    staged.write_all(&bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        staged
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o755))?;
+    }
+    staged.as_file().sync_all()?;
+    let staged = staged.into_temp_path();
+    let probe = command::output_with_timeout(
+        Command::new(&staged).arg("--version").current_dir(&bin),
+        None,
+        TIMEOUT,
+        || false,
+    )
+    .context("Could not run the downloaded Review binary. Use `review update --source`.")?;
+    ensure!(
+        probe.status.success()
+            && String::from_utf8_lossy(&probe.stdout).trim() == format!("review {version}"),
+        "The downloaded binary could not run as Review {version}. Use `review update --source`."
+    );
+    staged
+        .persist(bin.join("review"))
+        .context("Replacing the installed Review binary")?;
+    Ok(())
 }
 
 fn stable_version(value: &str) -> Option<Version> {
@@ -197,12 +368,14 @@ fn cargo_root() -> Result<PathBuf> {
     );
     let root = bin.parent().context("Missing Cargo install root.")?;
     let metadata: CargoMetadata = serde_json::from_reader(File::open(root.join(".crates2.json"))?)?;
-    let package = format!("review {CURRENT} (");
     ensure!(
-        metadata
-            .installs
-            .iter()
-            .any(|(id, install)| { id.starts_with(&package) && install.bins.contains(&name) }),
+        metadata.installs.iter().any(|(id, install)| {
+            let installed = id
+                .strip_prefix("review ")
+                .and_then(|id| id.split_once(" ("));
+            installed.is_some_and(|(version, _)| version == CURRENT || RELEASE_BINARY)
+                && install.bins.contains(&name)
+        }),
         "Cargo has no matching install record for Review {CURRENT}."
     );
     Ok(root.to_path_buf())
