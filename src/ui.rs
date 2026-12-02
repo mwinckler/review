@@ -569,7 +569,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         let width = panes.tree.width.saturating_sub(2) as usize;
         let visible = tree::visible_range(app.rows.len(), app.selection, height);
         let offset = visible.start;
-        let heat_range = file_counts
+        let file_heat_range = file_counts
             .filter(|_| app.review.view.tree_heatmap)
             .and_then(|files| {
                 let mut sizes = files.values().copied().map(changed_lines);
@@ -578,6 +578,9 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     (fewest.min(size), most.max(size))
                 }))
             });
+        let folder_heat_range = total_counts
+            .filter(|_| app.review.view.tree_heatmap)
+            .map(|counts| (0, changed_lines(counts)));
         let diff_file = if app.in_folder_diff() && app.file_headings.len() > 1 {
             app.diff_cursor_row()
                 .and_then(|row| app.file_heading_at(row))
@@ -646,9 +649,12 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     ));
                 }
                 let mut name = Span::raw(display_path(row.name()));
-                if let Some((counts, range)) = row.line_counts.zip(heat_range)
-                    && row.file.is_some()
-                {
+                let heat_range = if row.file.is_some() {
+                    file_heat_range
+                } else {
+                    folder_heat_range
+                };
+                if let Some((counts, range)) = row.line_counts.zip(heat_range) {
                     name = name.style(Style::default().fg(heat_color(counts, range)));
                 }
                 let stats = row.line_counts.map(|counts| {
