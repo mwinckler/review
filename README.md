@@ -144,6 +144,12 @@ The `tests` pair totals changed files in
 directories named `test`, `tests`, `spec`, or `specs`, or with `.test.` or `.spec.`
 in the filename. All counts follow the pinned snapshots when resuming or refreshing.
 
+Review also shows how many lines you have viewed, counting additions and
+removals in every file marked viewed. The tree shows dim green and red counts
+for each file and folder. Press `T` to toggle the tree heatmap: filenames range
+from blue for the fewest changed lines to red for the most. The heatmap starts
+off in new reviews and keeps its setting when you resume.
+
 File titles in the diff pane list the commits that changed the file within the
 comparison, oldest first: `M packages/api/README.md [xnp, qrl]`. IDs use shortest
 unique jj change prefixes (at least three characters) when jj can read the
@@ -499,6 +505,7 @@ Repository content and persistent editor snapshots are preserved.
 | `B` | Edit the comparison revisions for a local review. |
 | `n` / `Alt-n` | Go to the next or previous matching file or diff search result. |
 | `u` | Toggle the unviewed-only filter |
+| `T` | Toggle the tree heatmap. |
 | `i` | Toggle inline and side-by-side rendering |
 | `+` / `-` | Increase or decrease context for the selected diff file by one line. |
 | `Shift-+` / `Shift--` | Increase or decrease context for the selected diff file by ten lines. |
@@ -827,7 +834,7 @@ Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `la
 `previous_file`, `next_unviewed`, `previous_unviewed`, `next_hunk`, `previous_hunk`,
 `open_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
 `manage_comments`, `toggle_comments`, `submit_review`, `toggle_viewed`,
-`toggle_unviewed`, `toggle_inline`, `increase_diff_context`,
+`toggle_unviewed`, `toggle_tree_heatmap`, `toggle_inline`, `increase_diff_context`,
 `decrease_diff_context`, `increase_diff_context_by_ten`,
 `decrease_diff_context_by_ten`, `toggle_fullscreen`, `search`, `flash`,
 `manage_sessions`, `edit_revisions`, `pick_revisions`,

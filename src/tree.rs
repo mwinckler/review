@@ -3,7 +3,10 @@ use std::{
     ops::Range,
 };
 
-use crate::{state::Review, vcs::Change};
+use crate::{
+    state::Review,
+    vcs::{Change, LineCounts},
+};
 
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -12,6 +15,7 @@ pub struct Row {
     pub file: Option<usize>,
     pub total: usize,
     pub viewed: usize,
+    pub(crate) line_counts: Option<LineCounts>,
 }
 
 impl Row {
@@ -32,12 +36,18 @@ pub fn visible_range(rows: usize, selection: usize, height: usize) -> Range<usiz
 }
 
 pub fn rows(review: &Review) -> Vec<Row> {
-    rows_with_directory(review, &review.changes, None)
+    rows_with_directory(
+        review,
+        &review.changes,
+        review.comparison.file_line_counts.as_ref(),
+        None,
+    )
 }
 
 pub(crate) fn rows_with_directory(
     review: &Review,
     changes: &[Change],
+    file_counts: Option<&BTreeMap<String, LineCounts>>,
     retained_directory: Option<&str>,
 ) -> Vec<Row> {
     let mut entries = BTreeMap::<String, Row>::new();
@@ -47,6 +57,7 @@ pub(crate) fn rows_with_directory(
         let viewed = usize::from(review.is_viewed(change));
         let matches = change.path.to_lowercase().contains(&filter);
         let visible = matches && (!review.view.unviewed_only || viewed == 0);
+        let counts = file_counts.and_then(|files| files.get(&change.path).copied());
         for (depth, (offset, _)) in change.path.match_indices('/').enumerate() {
             let path = &change.path[..=offset];
             if visible
@@ -63,9 +74,14 @@ pub(crate) fn rows_with_directory(
                 file: None,
                 total: 0,
                 viewed: 0,
+                line_counts: Some(LineCounts::default()),
             });
             row.total += 1;
             row.viewed += viewed;
+            row.line_counts = row
+                .line_counts
+                .zip(counts)
+                .map(|(folder, file)| [folder, file].into_iter().sum());
         }
         if visible {
             entries.insert(
@@ -76,6 +92,7 @@ pub(crate) fn rows_with_directory(
                     file: Some(index),
                     total: 1,
                     viewed,
+                    line_counts: counts,
                 },
             );
         }

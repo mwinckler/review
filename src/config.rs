@@ -183,6 +183,7 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "submit_review" => &["Alt-p"],
         "toggle_viewed" => &["Space"],
         "toggle_unviewed" => &["u"],
+        "toggle_tree_heatmap" => &["T"],
         "toggle_inline" => &["i"],
         "increase_diff_context" => &["+"],
         "decrease_diff_context" => &["-"],

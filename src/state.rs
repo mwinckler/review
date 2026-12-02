@@ -34,6 +34,7 @@ pub struct ViewState {
     pub positions: BTreeMap<String, Position>,
     pub filter: String,
     pub unviewed_only: bool,
+    pub tree_heatmap: bool,
     pub inline: bool,
     // Older sessions used one context setting for every file.
     #[serde(skip_serializing_if = "Option::is_none")]

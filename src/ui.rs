@@ -182,21 +182,36 @@ fn revision_titles(comparison: &Comparison, available: usize) -> [Span<'static>;
     let head_width = head_width.min(available - base_width.min(available / 2));
     let base_width = base_width.min(available - head_width);
     [(&titles[0], base_width), (&titles[1], head_width)].map(|(title, width)| {
-        let span = Span::raw(title.as_str());
-        let mut columns = 0;
-        let mut text: String = span
-            .styled_graphemes(Style::default())
-            .take_while(|grapheme| {
-                columns += Span::raw(grapheme.symbol).width();
-                columns <= width
-            })
-            .map(|grapheme| grapheme.symbol)
-            .collect();
+        let mut text = clip_text(title, width);
         if text == " " {
             text.clear();
         }
         Span::styled(text, Style::default().fg(Color::DarkGray))
     })
+}
+
+fn clip_text(text: &str, width: usize) -> String {
+    let mut columns = 0;
+    Span::raw(text)
+        .styled_graphemes(Style::default())
+        .take_while(|grapheme| {
+            columns += Span::raw(grapheme.symbol).width();
+            columns <= width
+        })
+        .map(|grapheme| grapheme.symbol)
+        .collect()
+}
+
+fn changed_lines(counts: LineCounts) -> u128 {
+    u128::from(counts.added) + u128::from(counts.removed)
+}
+
+fn heat_color(counts: LineCounts, (fewest, most): (u128, u128)) -> Color {
+    let span = (most - fewest).max(1);
+    let rank = changed_lines(counts).saturating_sub(fewest).min(span);
+    let red = 165 * rank / span;
+    let green = 65 * rank / span;
+    Color::Rgb(90 + red as u8, 155 - green as u8, 255 - red as u8)
 }
 
 fn line_count_spans(counts: Option<LineCounts>) -> Vec<Span<'static>> {
@@ -254,14 +269,6 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         .comment_entries()
         .map(|comment| (comment, comment.target(&app.review)))
         .collect();
-    let viewed = if app.has_picked_diff() {
-        app.changes()
-            .iter()
-            .filter(|change| app.review.is_viewed(change))
-            .count()
-    } else {
-        app.review.viewed.len()
-    };
     let comparison = &app.review.comparison;
     if let Some(gitlab) = &app.review.gitlab {
         let mr = &gitlab.merge_request;
@@ -300,11 +307,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             Style::default().fg(Color::Magenta),
         ),
     ]);
-    let file_counts = app
-        .picked_diff
-        .as_ref()
-        .map(|diff| &diff.counts)
-        .or(comparison.file_line_counts.as_ref());
+    let file_counts = app.file_line_counts();
     let selected_counts = file_counts.and_then(|files| {
         app.preview_changes()
             .map(|change| files.get(&change.path).copied())
@@ -356,13 +359,38 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         &comparison.head_id,
         comparison.head_change_id.as_deref(),
     );
-    let progress = Span::styled(
-        format!("Viewed {viewed}/{}", app.changes().len()),
-        Style::default().fg(Color::Green),
-    );
-    let available = (info_area.width as usize).saturating_sub(
-        header.width() + Span::raw(format!("{base} → {head}  ")).width() + progress.width(),
-    );
+    let picked = app.has_picked_diff();
+    let (viewed, lines) = app
+        .changes()
+        .iter()
+        .filter(|change| {
+            if picked {
+                app.review.is_viewed(change)
+            } else {
+                app.review.viewed.contains_key(&change.path)
+            }
+        })
+        .fold((0, Some(0)), |(viewed, lines), change| {
+            let counts = file_counts.and_then(|files| files.get(&change.path));
+            let lines = lines
+                .zip(counts)
+                .map(|(lines, counts)| lines + changed_lines(*counts));
+            (viewed + 1, lines)
+        });
+    let progress = format!("Viewed {viewed}/{}", app.changes().len());
+    let unit = if lines == Some(1) { "line" } else { "lines" };
+    let lines = lines.map_or_else(|| "?".into(), |lines| lines.to_string());
+    let with_lines = format!("{progress} · {lines} {unit}");
+    let identity_width = header.width() + Span::raw(format!("{base} → {head}  ")).width();
+    let (progress, extra_progress) =
+        if identity_width + Span::raw(with_lines.as_str()).width() <= info_area.width as usize {
+            (with_lines, None)
+        } else {
+            (progress, Some(format!(" {lines} {unit} viewed ")))
+        };
+    let progress_style = Style::default().fg(Color::Green);
+    let progress = Span::styled(progress, progress_style);
+    let available = (info_area.width as usize).saturating_sub(identity_width + progress.width());
     let [base_title, head_title] = revision_titles(comparison, available);
     header.spans.extend([
         Span::raw(base),
@@ -416,8 +444,18 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     }
     if panes.tree.width > 0 {
         let height = panes.tree.height.saturating_sub(2) as usize;
+        let width = panes.tree.width.saturating_sub(2) as usize;
         let visible = tree::visible_range(app.rows.len(), app.selection, height);
         let offset = visible.start;
+        let heat_range = file_counts
+            .filter(|_| app.review.view.tree_heatmap)
+            .and_then(|files| {
+                let mut sizes = files.values().copied().map(changed_lines);
+                let first = sizes.next()?;
+                Some(sizes.fold((first, first), |(fewest, most), size| {
+                    (fewest.min(size), most.max(size))
+                }))
+            });
         let diff_file = if app.in_folder_diff() && app.file_headings.len() > 1 {
             app.diff_cursor_row()
                 .and_then(|row| app.file_heading_at(row))
@@ -425,7 +463,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         } else {
             None
         };
-        let items: Vec<_> = app
+        let (items, flash_widths): (Vec<_>, Vec<_>) = app
             .rows
             .iter()
             .skip(offset)
@@ -458,22 +496,18 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     };
                     (arrow, Color::Reset)
                 };
-                let mut spans = vec![
-                    indent,
-                    Span::styled(format!("{mark} "), Style::default().fg(color)),
-                    Span::raw(display_path(row.name())),
-                ];
-                if let Some(index) = row.file {
-                    spans.push(Span::styled(
+                let marker = Span::styled(format!("{mark} "), Style::default().fg(color));
+                let mut metadata = vec![if let Some(index) = row.file {
+                    Span::styled(
                         format!("  {}", app.changes()[index].status),
                         Style::default().fg(Color::Yellow),
-                    ));
+                    )
                 } else {
-                    spans.push(Span::styled(
+                    Span::styled(
                         format!("/ {}/{}", row.viewed, row.total),
                         Style::default().fg(Color::DarkGray),
-                    ));
-                }
+                    )
+                }];
                 let count = comments
                     .iter()
                     .filter(|(comment, _)| {
@@ -484,10 +518,51 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     })
                     .count();
                 if count > 0 {
-                    spans.push(Span::styled(
+                    metadata.push(Span::styled(
                         format!("  ●{count}"),
                         Style::default().fg(Color::Magenta),
                     ));
+                }
+                let mut name = Span::raw(display_path(row.name()));
+                if let Some((counts, range)) = row.line_counts.zip(heat_range)
+                    && row.file.is_some()
+                {
+                    name = name.style(Style::default().fg(heat_color(counts, range)));
+                }
+                let stats = row.line_counts.map(|counts| {
+                    let mut spans = line_count_spans(Some(counts));
+                    for span in &mut spans {
+                        span.style = span.style.add_modifier(Modifier::DIM);
+                    }
+                    Line::from(spans)
+                });
+                let prefix = indent.width() + marker.width();
+                let other = prefix + metadata.iter().map(Span::width).sum::<usize>();
+                let name_width = name.width();
+                let stats = stats.and_then(|stats| {
+                    let reserved = stats.width() + 2;
+                    let room_for_name = width.saturating_sub(other + reserved);
+                    (room_for_name >= name_width.clamp(1, 4)).then_some((
+                        stats,
+                        room_for_name,
+                        reserved,
+                    ))
+                });
+                let mut flash_width = width;
+                if let Some((_, room_for_name, reserved)) = &stats {
+                    flash_width -= reserved;
+                    if name_width > *room_for_name {
+                        let clipped = clip_text(&name.content, room_for_name - 1);
+                        flash_width = prefix + Span::raw(clipped.as_str()).width();
+                        name.content = format!("{clipped}…").into();
+                    }
+                }
+                let mut spans = vec![indent, marker, name];
+                spans.extend(metadata);
+                if let Some((stats, _, _)) = stats {
+                    let occupied = spans.iter().map(Span::width).sum::<usize>() + stats.width();
+                    spans.push(Span::raw(" ".repeat(width - occupied)));
+                    spans.extend(stats.spans);
                 }
                 let mut style = Style::default();
                 if row.viewed == row.total {
@@ -496,18 +571,21 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 if current_diff_file {
                     style = style.bg(Color::Rgb(36, 36, 36));
                 }
-                ListItem::new(Line::from(spans)).style(style)
+                (ListItem::new(Line::from(spans)).style(style), flash_width)
             })
-            .collect();
+            .unzip();
         let title = if app.review.view.unviewed_only {
             " Unviewed files "
         } else {
             " Changed files "
         };
-        let block = Block::default()
+        let mut block = Block::default()
             .borders(Borders::ALL)
             .title(title)
             .border_style(border(app.focus == Focus::Tree));
+        if let Some(progress) = &extra_progress {
+            block = block.title_bottom(Line::styled(progress, progress_style).right_aligned());
+        }
         let inner = block.inner(panes.tree);
         let mut selection = ListState::default().with_selected(Some(app.selection - offset));
         frame.render_stateful_widget(
@@ -527,6 +605,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 let row = &app.rows[index];
                 let name = row.name();
                 let prefix_width = row.depth * 2 + 2;
+                let flash_width = flash_widths[line];
                 let matches: Vec<_> = flash
                     .ranges(name)
                     .into_iter()
@@ -546,8 +625,8 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     .collect();
                 let y = inner.y + line as u16;
                 for (range, _) in &matches {
-                    let start = range.start.min(inner.width as usize);
-                    let end = range.end.min(inner.width as usize);
+                    let start = range.start.min(flash_width);
+                    let end = range.end.min(flash_width);
                     frame.buffer_mut().set_style(
                         Rect::new(inner.x + start as u16, y, (end - start) as u16, 1),
                         flash_style.fg(Color::Yellow),
@@ -560,7 +639,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                     );
                     for (_, column) in &matches {
                         // Keep every match and its following character readable.
-                        if *column < inner.width as usize
+                        if *column < flash_width
                             && matches
                                 .iter()
                                 .all(|(range, next)| !(range.start..*next).contains(column))
@@ -901,10 +980,22 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             "Space mark viewed · V pick revisions · t threads · c comment · ? help".into()
         })
     };
-    frame.render_widget(
-        Paragraph::new(footer).style(Style::default().fg(Color::Cyan)),
-        panes.footer,
-    );
+    let footer = Paragraph::new(footer).style(Style::default().fg(Color::Cyan));
+    if let Some(progress) = extra_progress.filter(|progress| {
+        panes.tree.width == 0
+            && Span::raw(progress.as_str()).width() + 16 <= panes.footer.width as usize
+    }) {
+        let progress = Line::styled(progress, progress_style).right_aligned();
+        let [message, progress_area] = Layout::horizontal([
+            Constraint::Min(0),
+            Constraint::Length(progress.width() as u16),
+        ])
+        .areas(panes.footer);
+        frame.render_widget(footer, message);
+        frame.render_widget(Paragraph::new(progress), progress_area);
+    } else {
+        frame.render_widget(footer, panes.footer);
+    }
     crate::thread::draw(frame, app, panes.comments, panes.footer);
     if app.help {
         let width = frame.area().width.min(74);
@@ -950,7 +1041,7 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             "B                Edit the base and head of a local review.\n",
             "n / Alt-n        Go to the next or previous search match.\n",
             "Shift-n/p        Go to the next or previous file in a folder diff.\n",
-            "u                Toggle unviewed-only files\n",
+            "u / T            Toggle unviewed-only files or the tree heatmap.\n",
             "i / z            Toggle inline / full-width diff\n",
             "+/-, Shift-+/-   Change this file's diff context by 1 or 10 lines.\n",
             "r                Refresh revisions, keep matching progress\n",

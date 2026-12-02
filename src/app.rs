@@ -16,7 +16,7 @@ use crate::{
     session_dialog::{SessionAction, SessionDialog},
     state::{FolderPosition, Position, Review},
     tree::{self, Row},
-    vcs::{Backend, Change, Comparison, Repository, Revision},
+    vcs::{Backend, Change, Comparison, LineCounts, Repository, Revision},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{layout::Rect, text::Text};
@@ -227,7 +227,12 @@ impl App {
         // Keep the headings reachable when the last matching file is marked viewed.
         let retained_directory =
             (self.focus == Focus::Diff && selected.ends_with('/')).then_some(selected);
-        self.rows = tree::rows_with_directory(&self.review, self.changes(), retained_directory);
+        self.rows = tree::rows_with_directory(
+            &self.review,
+            self.changes(),
+            self.file_line_counts(),
+            retained_directory,
+        );
         let selection = self
             .rows
             .iter()
@@ -303,6 +308,14 @@ impl App {
         self.picked_diff
             .as_ref()
             .map_or(&self.review.changes, |diff| &diff.changes)
+    }
+
+    pub(crate) fn file_line_counts(&self) -> Option<&BTreeMap<String, LineCounts>> {
+        self.picked_diff.as_ref().map(|diff| &diff.counts).or(self
+            .review
+            .comparison
+            .file_line_counts
+            .as_ref())
     }
 
     pub fn revision_picker_open(&self) -> bool {
@@ -1466,6 +1479,14 @@ impl App {
             KeyCode::Char('u') => {
                 self.review.view.unviewed_only = !self.review.view.unviewed_only;
                 self.rebuild();
+            }
+            KeyCode::Char('T') if !modifiers.contains(KeyModifiers::ALT) => {
+                self.review.view.tree_heatmap = !self.review.view.tree_heatmap;
+                self.message = if self.review.view.tree_heatmap {
+                    "Tree heatmap enabled.".into()
+                } else {
+                    "Tree heatmap disabled.".into()
+                };
             }
             KeyCode::Char('i') => {
                 self.review.view.inline = !self.review.view.inline;
