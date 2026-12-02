@@ -413,6 +413,14 @@ fn draw_render_throbber(frame: &mut Frame, viewport: Rect, phase: usize) {
 
 pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     let panes = panes(frame.area(), app);
+    let viewport = panes.diff_viewport(app);
+    let default_position = Default::default();
+    let position = app
+        .review
+        .view
+        .positions
+        .get(&app.review.view.active)
+        .unwrap_or(&default_position);
     let comments: Vec<_> = app
         .review
         .comment_entries()
@@ -601,7 +609,20 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
     if panes.tree.width > 0 {
         let height = panes.tree.height.saturating_sub(2) as usize;
         let width = panes.tree.width.saturating_sub(2) as usize;
-        let visible = tree::visible_range(app.rows.len(), app.selection, height);
+        let diff_file =
+            if app.focus != Focus::Tree && !app.file_headings.is_empty() && !viewport.is_empty() {
+                let diff_rows = position.vertical..position.vertical + viewport.height as usize;
+                let row = app
+                    .diff_cursor_row()
+                    .filter(|row| diff_rows.contains(row))
+                    .unwrap_or(diff_rows.start);
+                app.file_heading_at(row)
+                    .and_then(|heading| app.rows.iter().position(|row| row.path == heading.path))
+            } else {
+                None
+            };
+        let visible =
+            tree::visible_range(app.rows.len(), diff_file.unwrap_or(app.selection), height);
         let offset = visible.start;
         let file_heat_range = file_counts
             .filter(|_| app.review.view.tree_heatmap)
@@ -615,20 +636,11 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         let folder_heat_range = total_counts
             .filter(|_| app.review.view.tree_heatmap)
             .map(|counts| (0, changed_lines(counts)));
-        let diff_file = if app.in_folder_diff() && app.file_headings.len() > 1 {
-            app.diff_cursor_row()
-                .and_then(|row| app.file_heading_at(row))
-                .map(|heading| heading.path.as_str())
-        } else {
-            None
-        };
-        let (items, flash_widths): (Vec<_>, Vec<_>) = app
-            .rows
-            .iter()
-            .skip(offset)
-            .take(visible.len())
-            .map(|row| {
-                let current_diff_file = diff_file == Some(row.path.as_str());
+        let (items, flash_widths): (Vec<_>, Vec<_>) = visible
+            .clone()
+            .map(|index| {
+                let row = &app.rows[index];
+                let current_diff_file = diff_file == Some(index);
                 let all_changes = row.path == tree::ALL_CHANGES_PATH;
                 let indent = if current_diff_file {
                     Span::styled(
@@ -760,7 +772,10 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             block = block.title_bottom(Line::styled(progress, progress_style).right_aligned());
         }
         let inner = block.inner(panes.tree);
-        let mut selection = ListState::default().with_selected(Some(app.selection - offset));
+        let selected = visible
+            .contains(&app.selection)
+            .then(|| app.selection - offset);
+        let mut selection = ListState::default().with_selected(selected);
         frame.render_stateful_widget(
             List::new(items).block(block).highlight_style(
                 Style::default()
@@ -874,7 +889,6 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
             .border_style(border(app.focus == Focus::Diff));
         let inner = block.inner(panes.diff);
         frame.render_widget(block, panes.diff);
-        let viewport = panes.diff_viewport(app);
         if let Some(range) = app.revision_range_label() {
             frame.render_widget(
                 Paragraph::new(format!("Only showing changes from {range}"))
@@ -884,13 +898,6 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         }
         let waiting = app.waiting_for_preview();
         let height = viewport.height as usize;
-        let position = app
-            .review
-            .view
-            .positions
-            .get(&app.review.view.active)
-            .cloned()
-            .unwrap_or_default();
         let selected = app.selected_hunk().map(|hunk| &hunk.rows);
         let visible = Text::from(
             diff.lines
