@@ -15,7 +15,7 @@ you use and make their executables available on `PATH`:
 |---|---|
 | Git reviews | [Git](https://git-scm.com/install/). |
 | Jujutsu reviews | [Jujutsu](https://docs.jj-vcs.dev/latest/install-and-setup/) 0.46 or newer. |
-| Default diff rendering | [Difftastic](https://difftastic.wilfred.me.uk/) (`difft`), or choose a renderer with `renderer.command`. |
+| Diff rendering | A renderer imported from your VCS settings, [Difftastic](https://difftastic.wilfred.me.uk/) (`difft`), or a custom `renderer.command`. |
 | GitLab commands | [GitLab CLI](https://docs.gitlab.com/cli/) (`glab`). Run `review gitlab login` after installing it. GitLab reviews also use Git to read remotes. |
 | Default editor shortcut | [`xdg-terminal-exec`](https://github.com/Vladimir-csp/xdg-terminal-exec) and a configured terminal emulator. Review uses `$EDITOR`, or [Neovim](https://neovim.io/) if it is unset or blank. |
 | Line-level restores and source-line mapping | Git. Jujutsu line restores also use a POSIX shell and standard system utilities. |
@@ -748,6 +748,15 @@ timeout_ms = 30000
 V = "toggle_viewed"
 "Alt-j" = "next_unviewed"
 ```
+
+On the first interactive launch without a Review config, Review looks for an external
+`ui.diff-formatter` in your Jujutsu user config. It can import command arrays or
+named tools configured under `merge-tools`. If there is no usable Jujutsu tool,
+Review checks Git's global `diff.tool` and can import a simple
+`difftool.<name>.cmd` that passes `$LOCAL` and `$REMOTE` to the tool. Review saves
+the imported command in its config. Difftastic remains the default when no
+compatible tool is found. Use `renderer.command` for any renderer that compares
+two files and prints the result to standard output.
 
 Renderers receive temporary files containing the reviewed snapshots. Arguments
 are passed directly to the executable; use a wrapper script for pipelines.

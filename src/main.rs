@@ -379,14 +379,16 @@ fn main() -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "review needs an interactive terminal"
     );
-    let config_path = match &cli.config {
-        Some(path) => path.clone(),
-        None => directories::BaseDirs::new()
-            .context("finding the config directory; use --config")?
-            .config_dir()
-            .join("review/config.toml"),
+    let config = if let Some(path) = &cli.config {
+        Config::load(path, true)?
+    } else {
+        let base =
+            directories::BaseDirs::new().context("finding the config directory; use --config")?;
+        Config::load_or_initialize(
+            &base.config_dir().join("review/config.toml"),
+            base.home_dir(),
+        )?
     };
-    let config = Config::load(&config_path, cli.config.is_some())?;
     let last_heatmap = store.tree_heatmap_preference();
     let resuming = resume_id.is_some();
     let mut workspace_launch = None;

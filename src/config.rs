@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind, Write},
     path::Path,
 };
 
@@ -37,6 +37,35 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn load_or_initialize(path: &Path, home: &Path) -> Result<Self> {
+        match Self::load(path, true) {
+            Err(error)
+                if error
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|error| error.kind() == ErrorKind::NotFound) => {}
+            result => return result,
+        }
+        let mut config = Self::default();
+        let Some(command) = crate::diff_tool::preferred_command(home) else {
+            return Ok(config);
+        };
+        let directory = path.parent().context("config path must have a parent")?;
+        let settings = BTreeMap::from([("renderer", BTreeMap::from([("command", &command)]))]);
+        let contents = toml::to_string_pretty(&settings)?;
+        fs::create_dir_all(directory)
+            .with_context(|| format!("creating config directory {}", directory.display()))?;
+        let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+        temporary.write_all(contents.as_bytes())?;
+        match temporary.persist_noclobber(path) {
+            Ok(_) => {
+                config.renderer.command = command;
+                Ok(config)
+            }
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => Self::load(path, true),
+            Err(error) => Err(error).with_context(|| format!("creating config {}", path.display())),
+        }
+    }
+
     pub fn load(path: &Path, required: bool) -> Result<Self> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
