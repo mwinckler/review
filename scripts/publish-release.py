@@ -107,9 +107,9 @@ def build_binary(target, version, directory):
 
 
 def publish(args):
-    if not STABLE.fullmatch(args.version):
+    version = args.version
+    if version is not None and not STABLE.fullmatch(version):
         raise ValueError("Use a stable version in X.Y.Z form.")
-    tag = f"v{args.version}"
     if not args.dry_run:
         remotes = jj("git", "remote", "list", capture=True)
         urls = {
@@ -133,12 +133,18 @@ def publish(args):
         raise ValueError("Sync local master with origin/master before publishing.")
     package = tomllib.loads(jj("file", "show", "-r", target, "Cargo.toml", capture=True))["package"]
     lock = tomllib.loads(jj("file", "show", "-r", target, "Cargo.lock", capture=True))["package"]
-    if package["name"] != "review" or package["version"] != args.version or not any(
-        entry["name"] == "review" and entry["version"] == args.version and "source" not in entry
-        for entry in lock
-    ):
-        raise ValueError(f"Set the Review version to {args.version} in Cargo.toml and Cargo.lock on master.")
+    locked_version = next(
+        (entry["version"] for entry in lock if entry["name"] == "review" and "source" not in entry),
+        None,
+    )
+    if version is None:
+        if locked_version is None or not STABLE.fullmatch(locked_version):
+            raise ValueError("Set a stable Review version in X.Y.Z form in Cargo.lock on master.")
+        version = locked_version
+    if package["name"] != "review" or package["version"] != version or locked_version != version:
+        raise ValueError(f"Set the Review version to {version} in Cargo.toml and Cargo.lock on master.")
 
+    tag = f"v{version}"
     tags = remote_tags()
     local_tag = revisions(f"tags(exact:{tag})")
     if (local_tag and local_tag != targets) or (tag in tags and tags[tag] != target):
@@ -148,7 +154,7 @@ def publish(args):
         key=lambda name: version_key(name[1:]),
         default=None,
     )
-    if previous and version_key(previous[1:]) >= version_key(args.version):
+    if previous and version_key(previous[1:]) >= version_key(version):
         raise ValueError(f"Choose a version newer than {previous}.")
     previous_commit = tags.get(previous)
     if previous_commit and not revisions(f"{previous_commit} & ::{target}"):
@@ -168,21 +174,24 @@ def publish(args):
 
     run("gh", "auth", "status", "--hostname", "github.com", "--active")
     with tempfile.TemporaryDirectory(prefix="review-release-") as temporary:
-        binary = build_binary(target, args.version, Path(temporary))
+        binary = build_binary(target, version, Path(temporary))
         if tag not in tags:
             if not local_tag:
                 jj("tag", "set", tag, "-r", target)
             jj("git", "push", "--remote", "origin", "--tag", tag)
         run(
             "gh", "release", "create", tag, binary, "--repo", f"github.com/{REPO}",
-            "--verify-tag", "--title", f"Review {args.version}", "--notes-file", "-",
+            "--verify-tag", "--title", f"Review {version}", "--notes-file", "-",
             input=f"{notes}\n",
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="Pass the stable version on master, such as 0.10.0.")
+    parser.add_argument(
+        "version", nargs="?",
+        help="Specify a stable release version or use the Review version in Cargo.lock on master.",
+    )
     parser.add_argument("--notes-file", type=Path, help="Use curated Markdown release notes.")
     parser.add_argument("--dry-run", action="store_true", help="Preview the release using local refs.")
     try:

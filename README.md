@@ -906,8 +906,9 @@ scripts/publish-release.py X.Y.Z --notes-file release-notes/vX.Y.Z.md
 
 The script builds the static x86-64 Linux executable from the release commit in
 a temporary workspace, then pushes the `vX.Y.Z` tag and creates its GitHub
-Release with the binary attached. For subsequent releases, omit `--notes-file`
-to generate notes from the commit summaries since the previous stable tag.
+Release with the binary attached. Omit the version to use the Review version
+in `Cargo.lock` on `master`. For subsequent releases, omit `--notes-file` to
+generate notes from the commit summaries since the previous stable tag.
 Run `--dry-run` to preview the notes and asset name using the locally known
 upstream tags. If GitHub Release creation fails after the tag is pushed, rerun
 the same command while `master` still points to that release commit.
