@@ -328,6 +328,22 @@ fn changed_lines(counts: LineCounts) -> u128 {
     u128::from(counts.added) + u128::from(counts.removed)
 }
 
+fn line_progress(viewed: Option<u128>, total: Option<LineCounts>) -> String {
+    let Some((viewed, total)) = viewed.zip(total.map(changed_lines)) else {
+        return "○ ?%".into();
+    };
+    let percent = 100 * viewed.min(total) / total.max(1);
+    // Use the closest partial pie and reserve the solid circle for completion.
+    let pie = match percent {
+        0 => '○',
+        1..=37 => '◔',
+        38..=62 => '◑',
+        63..=99 => '◕',
+        _ => '●',
+    };
+    format!("{pie} {percent}%")
+}
+
 fn heat_color(counts: LineCounts, (fewest, most): (u128, u128)) -> Color {
     let span = (most - fewest).max(1);
     let rank = changed_lines(counts).saturating_sub(fewest).min(span);
@@ -499,20 +515,28 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                 .map(|(lines, counts)| lines + changed_lines(*counts));
             (viewed + 1, lines)
         });
-    let progress = format!("Viewed {viewed}/{}", app.changes().len());
-    let unit = if lines == Some(1) { "line" } else { "lines" };
-    let lines = lines.map_or_else(|| "?".into(), |lines| lines.to_string());
-    let with_lines = format!("{progress} · {lines} {unit}");
-    let identity_width = header.width() + Span::raw(format!("{base} → {head}  ")).width();
+    let file_progress = format!("Viewed {viewed}/{}", app.changes().len());
+    let line_progress = line_progress(lines, total_counts);
+    let full_progress = format!("  {file_progress} · {line_progress}");
+    let compact_progress = format!(" {line_progress}");
+    let identity_width = header.width() + Span::raw(format!("{base} → {head}")).width();
+    let info_width = info_area.width as usize;
     let (progress, extra_progress) =
-        if identity_width + Span::raw(with_lines.as_str()).width() <= info_area.width as usize {
-            (with_lines, None)
+        if identity_width + Span::raw(full_progress.as_str()).width() <= info_width {
+            (full_progress, None)
+        } else if Span::raw(compact_progress.as_str()).width() <= info_width {
+            (compact_progress, Some(format!(" {file_progress} ")))
         } else {
-            (progress, Some(format!(" {lines} {unit} viewed ")))
+            (String::new(), Some(format!(" {line_progress} ")))
         };
     let progress_style = Style::default().fg(Color::Green);
     let progress = Span::styled(progress, progress_style);
-    let available = (info_area.width as usize).saturating_sub(identity_width + progress.width());
+    let [identity_area, progress_area] = Layout::horizontal([
+        Constraint::Min(0),
+        Constraint::Length(progress.width() as u16),
+    ])
+    .areas(info_area);
+    let available = (identity_area.width as usize).saturating_sub(identity_width);
     let [base_title, head_title] = revision_titles(comparison, available);
     header.spans.extend([
         Span::raw(base),
@@ -520,10 +544,9 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
         Span::raw(" → "),
         Span::raw(head),
         head_title,
-        Span::raw("  "),
-        progress,
     ]);
-    frame.render_widget(Paragraph::new(header), info_area);
+    frame.render_widget(Paragraph::new(header), identity_area);
+    frame.render_widget(Paragraph::new(Line::from(progress)), progress_area);
     frame.render_widget(
         Paragraph::new(counts).alignment(Alignment::Right),
         counts_area,

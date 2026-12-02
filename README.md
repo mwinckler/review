@@ -152,9 +152,9 @@ The `tests` pair totals changed files in
 directories named `test`, `tests`, `spec`, or `specs`, or with `.test.` or `.spec.`
 in the filename. All counts follow the pinned snapshots when resuming or refreshing.
 
-Review also shows how many lines you have viewed, counting additions and
-removals in every file marked viewed. Tree line counts are italic, with slightly
-dimmer folder totals. Press `T` to toggle the tree heatmap. Filenames range
+The header shows the share of all added and removed lines in files marked viewed
+as a percentage and a pie. Tree line counts are italic, with slightly dimmer
+folder totals. Press `T` to toggle the tree heatmap. Filenames range
 from blue for the fewest changed lines to red for the most. Folder names use the
 same gradient based on their share of the total changed lines, including hidden
 descendants. New reviews inherit the last-used heatmap setting across
