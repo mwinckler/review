@@ -199,6 +199,7 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "copy_path" => &["Y"],
         "restore" => &["D"],
         "add_comment" => &["c"],
+        "edit_comment" => &["Alt-e"],
         "select_line" => &["Ctrl-h", "Ctrl-h", "Ctrl-l", "Enter"],
         "select_lines" => &["v"],
         "manage_comments" => &["C"],

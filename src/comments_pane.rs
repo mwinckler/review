@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 
 use crate::{
     app::{App, Focus},
+    comment_dialog::LineTarget,
     comments::DiffSide,
     gitlab_comments::CommentEntry,
     gitlab_review::pending_replies,
@@ -17,7 +18,7 @@ use crate::{
     markdown, ui,
 };
 
-pub(crate) fn source_row(entry: CommentEntry<'_>, app: &App) -> Option<usize> {
+pub(crate) fn preview_target(entry: CommentEntry<'_>, app: &App) -> Option<LineTarget> {
     let target = entry.target(&app.review)?;
     if app.revisions.is_some() || app.has_picked_diff() {
         let original = app
@@ -37,6 +38,11 @@ pub(crate) fn source_row(entry: CommentEntry<'_>, app: &App) -> Option<usize> {
             return None;
         }
     }
+    Some(target)
+}
+
+pub(crate) fn source_row(entry: CommentEntry<'_>, app: &App) -> Option<usize> {
+    let target = preview_target(entry, app)?;
     app.source_lines
         .iter()
         .rfind(|source| {

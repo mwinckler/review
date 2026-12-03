@@ -209,6 +209,7 @@ fn keyboard_help(bindings: &str) -> Paragraph<'static> {
             &[
                 "v / Enter        Start or collapse a source line range.",
                 "c / C            Write a comment or browse all threads.",
+                "Alt-e            Edit a saved local comment on the highlighted diff line.",
                 "t                Toggle the source-aligned comments pane.",
                 "o / ]c / [c      Read a thread or jump to the next/previous thread.",
                 "R                Reply to the selected GitLab thread.",
@@ -1507,6 +1508,9 @@ fn draw_comment_dialog(frame: &mut Frame, app: &App, dialog: &CommentDialog) {
     let title = match dialog {
         CommentDialog::Compose(draft) if draft.id.is_some() => " Edit line comment ".to_owned(),
         CommentDialog::Compose(_) => " New line comment ".to_owned(),
+        CommentDialog::Browse(list) if list.edit_choices.is_some() => {
+            " Edit comment on this line ".into()
+        }
         CommentDialog::Browse(_) => {
             format!(
                 " Comment threads · {} ",
@@ -1643,7 +1647,8 @@ fn draw_comment_dialog(frame: &mut Frame, app: &App, dialog: &CommentDialog) {
             );
         }
         CommentDialog::Browse(list) => {
-            let comments: Vec<_> = app.review.comment_entries().collect();
+            let comments = list.entries(&app.review);
+            let editing = list.edit_choices.is_some();
             let selection = list.selection.min(comments.len().saturating_sub(1));
             let [entries, message, controls] = Layout::vertical([
                 Constraint::Min(0),
@@ -1676,12 +1681,12 @@ fn draw_comment_dialog(frame: &mut Frame, app: &App, dialog: &CommentDialog) {
                 &mut state,
             );
             if comments.is_empty() {
-                frame.render_widget(
-                    Paragraph::new(
-                        "No comments yet. Use c to comment on a line or v to select a range.",
-                    ),
-                    entries,
-                );
+                let message = if editing {
+                    "No editable comments remain on this line."
+                } else {
+                    "No comments yet. Use c to comment on a line or v to select a range."
+                };
+                frame.render_widget(Paragraph::new(message), entries);
             }
             let prompt = match list.confirming {
                 Some(CommentConfirmation::Delete) => {
@@ -1711,11 +1716,15 @@ fn draw_comment_dialog(frame: &mut Frame, app: &App, dialog: &CommentDialog) {
             } else {
                 ""
             };
-            frame.render_widget(
-                Paragraph::new(format!(
+            let keys = if editing {
+                "Use j/k to select a comment, Enter to edit, or Esc to cancel.".to_owned()
+            } else {
+                format!(
                     "Use j/k to select a thread and Enter to open it in the comments pane.\n{actions}"
-                ))
-                .style(Style::default().fg(Color::Cyan)),
+                )
+            };
+            frame.render_widget(
+                Paragraph::new(keys).style(Style::default().fg(Color::Cyan)),
                 controls,
             );
         }

@@ -525,6 +525,7 @@ Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
 | `Y` | Copy the selected file or directory's absolute path to the clipboard |
 | `D` | Restore the selected file or highlighted lines from the review base. |
 | `c` | Compose a comment on the selected diff lines in the comments pane. |
+| `Alt-e` | Edit a saved local comment on the highlighted diff line. |
 | `o` | Read or collapse a thread in the comments pane. |
 | `]c` / `[c` | Open the next/previous thread in the current preview |
 | `v` | Start a range at the highlighted line; `j` / `k` extend, `v` returns to one line |
@@ -690,6 +691,8 @@ Press `c` on a file, selected hunk, or displayed source line to compose a commen
 Focus the diff with `Tab` or `Ctrl-l` to see the cursor span both sides of the diff.
 Use `j` / `k` or the up/down arrows to move it one display row at a time, including
 wrapped rows. Press `c` to comment on the source line at the cursor.
+Press `Alt-e` to edit a saved local comment at the cursor. If several editable
+comments cover the line, select one with `j` / `k` and press `Enter`.
 For a range, press `v` at the highlighted line, extend it with `j` / `k` or the page
 keys, then press `c`. Press `v` again, `Enter`, or `Esc` to return to a single-line
 highlight at the current endpoint.
@@ -897,7 +900,8 @@ The quit shortcuts take precedence over key aliases.
 Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `last`,
 `page_down`, `page_up`, `page_tree_down`, `page_tree_up`, `half_page_down`, `half_page_up`, `next_file`,
 `previous_file`, `next_unviewed`, `previous_unviewed`, `next_hunk`, `previous_hunk`,
-`open_editor`, `reuse_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
+`open_editor`, `reuse_editor`, `copy_path`, `restore`, `add_comment`, `edit_comment`,
+`select_line`, `select_lines`,
 `manage_comments`, `toggle_comments`, `submit_review`, `toggle_viewed`,
 `toggle_unviewed`, `toggle_tree_heatmap`, `toggle_inline`, `increase_diff_context`,
 `decrease_diff_context`, `increase_diff_context_by_ten`,

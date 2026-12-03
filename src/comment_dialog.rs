@@ -352,6 +352,16 @@ pub enum CommentConfirmation {
 pub struct CommentList {
     pub selection: usize,
     pub confirming: Option<CommentConfirmation>,
+    pub(crate) edit_choices: Option<Vec<ThreadId>>,
+}
+
+impl CommentList {
+    pub(crate) fn entries<'a>(&self, review: &'a Review) -> Vec<CommentEntry<'a>> {
+        match &self.edit_choices {
+            Some(choices) => choices.iter().filter_map(|id| id.entry(review)).collect(),
+            None => review.comment_entries().collect(),
+        }
+    }
 }
 
 pub enum CommentDialog {
@@ -529,6 +539,44 @@ impl App {
         let draft = CommentDraft::edit(comment);
         self.open_thread(id.clone(), true);
         self.compose_comment(draft);
+    }
+
+    pub(crate) fn edit_comment_at_cursor(&mut self) {
+        if self.rendering {
+            self.message = "Wait for the diff to finish rendering".into();
+            return;
+        }
+        let Some(line) = &self.line_selection else {
+            self.message = "Highlight a source line to edit its comment.".into();
+            return;
+        };
+        let choices: Vec<_> = self
+            .review
+            .comment_entries()
+            .filter_map(|entry| {
+                let CommentEntry::Local(comment) = entry else {
+                    return None;
+                };
+                if self.review.comment_submitted(&comment.id) {
+                    return None;
+                }
+                let target = crate::comments_pane::preview_target(entry, self)?;
+                (target.path == line.path
+                    && target.side == line.side
+                    && (target.start_line..=target.end_line).contains(&line.cursor))
+                .then(|| entry.id())
+            })
+            .collect();
+        match choices.as_slice() {
+            [] => self.message = "No editable local comment on this line.".into(),
+            [id] => self.edit_comment(id),
+            _ => {
+                self.comment_dialog = Some(CommentDialog::Browse(CommentList {
+                    edit_choices: Some(choices),
+                    ..Default::default()
+                }));
+            }
+        }
     }
 
     pub(crate) fn comment_target(&self) -> Option<LineTarget> {
@@ -906,10 +954,12 @@ impl App {
                 }
             }
             CommentDialog::Browse(list) => {
-                let count = self.review.comment_entries().count();
+                let comments = list.entries(&self.review);
+                let count = comments.len();
                 list.selection = list.selection.min(count.saturating_sub(1));
-                let selected = self.review.comment_entries().nth(list.selection);
+                let selected = comments.get(list.selection).copied();
                 let local = selected.and_then(|entry| entry.local(&self.review));
+                let editing = list.edit_choices.is_some();
                 if let Some(confirmation) = list.confirming {
                     match key.code {
                         KeyCode::Char('y') => {
@@ -953,8 +1003,13 @@ impl App {
                         self.comment_dialog = Some(dialog);
                         return;
                     }
-                    match key.code {
-                        KeyCode::Enter | KeyCode::Char('o' | 'f' | 'R') => {
+                    let code = if editing && key.code == KeyCode::Enter {
+                        KeyCode::Char('e')
+                    } else {
+                        key.code
+                    };
+                    match code {
+                        KeyCode::Enter | KeyCode::Char('o' | 'f' | 'R') if !editing => {
                             if let Some(entry) = selected {
                                 let id = entry.id();
                                 self.open_thread(id, true);
@@ -988,7 +1043,7 @@ impl App {
                         KeyCode::PageUp => {
                             list.selection = list.selection.saturating_sub((page / 2).max(1))
                         }
-                        KeyCode::Char('d') | KeyCode::Delete if local.is_some() => {
+                        KeyCode::Char('d') | KeyCode::Delete if !editing && local.is_some() => {
                             if self
                                 .review
                                 .comment_submitted(&local.as_ref().expect("local comment").id)
@@ -1000,7 +1055,7 @@ impl App {
                                 list.confirming = Some(CommentConfirmation::Delete)
                             }
                         }
-                        KeyCode::Char('t') if local.is_some() => {
+                        KeyCode::Char('t') if !editing && local.is_some() => {
                             list.confirming = Some(CommentConfirmation::Todo)
                         }
                         KeyCode::Char('e') => {
@@ -1013,7 +1068,7 @@ impl App {
                                 return;
                             }
                         }
-                        KeyCode::Char('r') if self.review.gitlab.is_some() => {
+                        KeyCode::Char('r') if !editing && self.review.gitlab.is_some() => {
                             self.submission_action = Some(GitLabJob::Discussions);
                         }
                         _ => {}

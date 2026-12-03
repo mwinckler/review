@@ -1468,6 +1468,9 @@ impl App {
             KeyCode::Char('p') if key.modifiers == KeyModifiers::ALT => {
                 self.open_submission();
             }
+            KeyCode::Char('e') if modifiers == KeyModifiers::ALT && self.focus == Focus::Diff => {
+                self.edit_comment_at_cursor();
+            }
             KeyCode::Char('e' | 'E') => {
                 if self.has_multiple_picked_revisions() {
                     self.message = "Select one revision to open its source in the editor.".into();
