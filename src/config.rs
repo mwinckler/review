@@ -195,6 +195,7 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "next_hunk" => &["]", "h"],
         "previous_hunk" => &["[", "h"],
         "open_editor" => &["e"],
+        "reuse_editor" => &["E"],
         "copy_path" => &["Y"],
         "restore" => &["D"],
         "add_comment" => &["c"],

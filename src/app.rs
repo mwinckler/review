@@ -7,6 +7,7 @@ use crate::{
     comment_dialog::{CommentAction, CommentDialog, LineSelection},
     comments::DiffSide,
     diff_selection::DiffTextSelection,
+    editor::EditorTarget,
     gitlab_ui::SubmissionDialog,
     gitlab_worker::GitLabJob,
     hunks::{Hunk, HunkLocation, SourceLine},
@@ -120,7 +121,7 @@ pub struct App {
     pub flash: Option<Flash>,
     pub hunks: Vec<Hunk>,
     pub hunk_selection: Option<HunkLocation>,
-    pub editor_requested: bool,
+    pub editor_requested: Option<EditorTarget>,
     pub copy_path_requested: bool,
     pub(crate) diff_text_selection: Option<DiffTextSelection>,
     pub restore: Option<RestoreState>,
@@ -189,7 +190,7 @@ impl App {
             flash: None,
             hunks: Vec::new(),
             hunk_selection: None,
-            editor_requested: false,
+            editor_requested: None,
             copy_path_requested: false,
             diff_text_selection: None,
             restore: None,
@@ -736,7 +737,7 @@ impl App {
         self.diff_scroll_mode = DiffScrollMode::FollowCursor;
         self.hunk_selection = None;
         self.thread = None;
-        self.editor_requested = false;
+        self.editor_requested = None;
         self.hunk_actions.clear();
     }
 
@@ -1467,11 +1468,16 @@ impl App {
             KeyCode::Char('p') if key.modifiers == KeyModifiers::ALT => {
                 self.open_submission();
             }
-            KeyCode::Char('e') => {
+            KeyCode::Char('e' | 'E') => {
                 if self.has_multiple_picked_revisions() {
                     self.message = "Select one revision to open its source in the editor.".into();
                 } else {
-                    self.editor_requested = true;
+                    self.editor_requested = Some(match (code, modifiers) {
+                        (KeyCode::Char('E'), _) | (KeyCode::Char('e'), KeyModifiers::SHIFT) => {
+                            EditorTarget::ReuseWindow
+                        }
+                        _ => EditorTarget::NewWindow,
+                    });
                 }
             }
             KeyCode::Char('Y') => {
@@ -1668,7 +1674,7 @@ impl App {
                 self.clear_revision_filter();
                 self.hunk_selection = None;
                 self.hunk_actions.clear();
-                self.editor_requested = false;
+                self.editor_requested = None;
                 self.review.view.filter.clear();
                 self.review.view.unviewed_only = false;
                 self.rebuild();

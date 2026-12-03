@@ -772,7 +772,7 @@ fn run(
             app.rendering_rows.clear();
             app.hunks.clear();
             app.source_lines.clear();
-            app.editor_requested = false;
+            app.editor_requested = None;
             if requested.take().is_some() {
                 request_id = worker.cancel();
                 redraw = true;
@@ -1226,7 +1226,7 @@ fn run(
             }
             redraw = true;
         }
-        if app.editor_requested
+        if let Some(target) = app.editor_requested
             && app.editor_preview_ready()
             && requested.as_ref().is_some_and(|key| {
                 key.0 == app.review.view.active
@@ -1236,7 +1236,7 @@ fn run(
                     && key.2 == app.revision_range()
             })
         {
-            app.editor_requested = false;
+            app.editor_requested = None;
             let result = app
                 .editor_location()
                 .context("Select a file or mapped hunk to open in the editor")
@@ -1258,7 +1258,14 @@ fn run(
                     } else {
                         EditorWorkspace::Current
                     };
-                    editor.request_with_workspace(repo, app.diff_comparison(), change, source, mode)
+                    editor.request_with_workspace(
+                        repo,
+                        app.diff_comparison(),
+                        change,
+                        source,
+                        mode,
+                        target,
+                    )
                 });
             app.message = match result {
                 Ok(()) => "Opening editor…".into(),
@@ -1280,7 +1287,7 @@ fn run(
             if preview_changed {
                 app.hunk_selection = None;
                 app.line_selection = None;
-                app.editor_requested = false;
+                app.editor_requested = None;
                 request_id = worker.cancel();
                 requested = None;
             }
@@ -1373,7 +1380,7 @@ fn run(
                     if preview_changed {
                         app.hunk_selection = None;
                         app.line_selection = None;
-                        app.editor_requested = false;
+                        app.editor_requested = None;
                     }
                     if result.manual || preview_changed {
                         request_id = worker.cancel();

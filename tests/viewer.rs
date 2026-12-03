@@ -288,7 +288,7 @@ fn hunk_navigation_selects_highlights_and_opens_the_correct_directory_descendant
         assert_eq!(app.focus, Focus::Diff);
     }
     key(&mut app, KeyCode::Char('e'));
-    assert!(app.editor_requested);
+    assert!(app.editor_requested.is_some());
     assert_eq!(app.editor_location().unwrap().path, "src/nested/b.rs");
     assert_eq!(app.editor_location().unwrap().new_line, Some(32));
     let selected = app.selected_hunk().unwrap().location.clone();
@@ -339,7 +339,7 @@ fn changing_files_clears_stale_hunks_and_literal_prompt_input_keeps_editor_close
     app.focus = Focus::Tree;
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Char('e'));
-    assert!(!app.editor_requested);
+    assert!(app.editor_requested.is_none());
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     let mut empty = review();

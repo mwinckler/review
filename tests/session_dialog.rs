@@ -228,7 +228,7 @@ fn the_session_dialog_is_modal_and_preserves_the_review_layout_and_navigation() 
     assert_eq!(app.focus, Focus::Diff);
     assert!(app.review.view.fullscreen);
     assert!(app.review.view.positions.is_empty());
-    assert!(!app.editor_requested);
+    assert!(app.editor_requested.is_none());
     assert!(!app.refresh);
     assert!(!app.help);
     assert!(app.flash.is_none());

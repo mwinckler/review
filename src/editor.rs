@@ -19,6 +19,9 @@ use crate::{
     vcs::{Change, Comparison, Repository},
 };
 
+#[cfg(target_os = "linux")]
+mod hyprland;
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditorConfig {
@@ -75,6 +78,12 @@ pub enum EditorWorkspace {
     Current,
     Verified,
     Snapshot,
+}
+
+#[derive(Clone, Copy)]
+pub enum EditorTarget {
+    NewWindow,
+    ReuseWindow,
 }
 
 pub fn location(
@@ -242,6 +251,7 @@ struct Job {
     change: Change,
     source: HunkLocation,
     workspace: EditorWorkspace,
+    target: EditorTarget,
 }
 
 enum Request {
@@ -304,14 +314,16 @@ impl EditorWorker {
                         invocation.as_ref().map_err(|error| anyhow!("{error:#}"))?;
                     let program = &command[0];
                     let setting = Some("editor.command");
-                    if uses_terminal_launcher
-                        && let [_, separator, editor, ..] = command.as_slice()
-                        && separator == "--"
-                        && (*template_start > 1 || !editor.contains('{'))
-                    {
-                        command::require(program, &job.repo.root, setting)?;
-                        command::require(editor, &job.repo.root, setting)?;
-                    }
+                    let terminal_editor = match command.as_slice() {
+                        [_, separator, editor, ..]
+                            if uses_terminal_launcher
+                                && separator == "--"
+                                && (*template_start > 1 || !editor.contains('{')) =>
+                        {
+                            Some(editor)
+                        }
+                        _ => None,
+                    };
                     let location = resolve_location(
                         &job.repo,
                         &job.comparison,
@@ -324,6 +336,23 @@ impl EditorWorker {
                         .file
                         .to_str()
                         .context("editor filename is not UTF-8")?;
+                    if matches!(job.target, EditorTarget::ReuseWindow) {
+                        #[cfg(target_os = "linux")]
+                        {
+                            let editor = terminal_editor.unwrap_or(program);
+                            if Path::new(editor)
+                                .file_name()
+                                .is_some_and(|name| name == "nvim")
+                                && hyprland::reuse(editor, &job.repo.root, file, &location)?
+                            {
+                                return Ok(location);
+                            }
+                        }
+                    }
+                    if let Some(editor) = terminal_editor {
+                        command::require(program, &job.repo.root, setting)?;
+                        command::require(editor, &job.repo.root, setting)?;
+                    }
                     let line = location.line.to_string();
                     let root = job
                         .repo
@@ -391,7 +420,14 @@ impl EditorWorker {
         change: &Change,
         source: HunkLocation,
     ) -> Result<()> {
-        self.request_with_workspace(repo, comparison, change, source, EditorWorkspace::Current)
+        self.request_with_workspace(
+            repo,
+            comparison,
+            change,
+            source,
+            EditorWorkspace::Current,
+            EditorTarget::NewWindow,
+        )
     }
 
     pub fn request_with_workspace(
@@ -401,6 +437,7 @@ impl EditorWorker {
         change: &Change,
         source: HunkLocation,
         workspace: EditorWorkspace,
+        target: EditorTarget,
     ) -> Result<()> {
         self.sender
             .try_send(Request::Open(Box::new(Job {
@@ -409,6 +446,7 @@ impl EditorWorker {
                 change: change.clone(),
                 source,
                 workspace,
+                target,
             })))
             .context("editor launch queue is busy or stopped")
     }

@@ -520,7 +520,8 @@ Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
 | `]u` / `[u` | Next/previous unviewed file |
 | `]h` / `[h` | Select and highlight the next/previous diff hunk |
 | `]Nh` / `[Nh` | Select hunk number `N` (1-based) |
-| `e` | Open the selected file or diff line in the editor, or edit a local comment in the comments pane. |
+| `e` | Open the selected file or diff line in a new editor window, or edit a local comment in the comments pane. |
+| `E` | Prefer the most recently focused Neovim window on Hyprland. |
 | `Y` | Copy the selected file or directory's absolute path to the clipboard |
 | `D` | Restore the selected file or highlighted lines from the review base. |
 | `c` | Compose a comment on the selected diff lines in the comments pane. |
@@ -620,8 +621,14 @@ Selection follows the same source location when resizing or switching layouts.
 
 Press `e` to open the source line at the diff cursor, or the selected hunk when
 the renderer only maps hunks. From the file tree, `e` opens the selected file.
-The default command launches a new terminal window running `nvim`, using your
-normal Neovim/LazyVim configuration. It requires `xdg-terminal-exec` and `nvim`.
+The default command launches `$EDITOR` in a new terminal window through
+`xdg-terminal-exec` and uses Neovim when `$EDITOR` is unset or blank.
+
+Press `E` to open the same location in the most recently focused Neovim window
+and bring it forward. This works on Hyprland when Review launches `nvim` and
+each Neovim instance runs in a separate terminal window with its default RPC
+socket. When Review can't identify a window to reuse, `E` uses the same launch
+command as `e`.
 
 Locations follow the reviewed snapshots. Lines shifted by working-copy edits are
 mapped to their current location on disk. Deleted files, replaced lines, and
@@ -890,7 +897,7 @@ The quit shortcuts take precedence over key aliases.
 Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `last`,
 `page_down`, `page_up`, `page_tree_down`, `page_tree_up`, `half_page_down`, `half_page_up`, `next_file`,
 `previous_file`, `next_unviewed`, `previous_unviewed`, `next_hunk`, `previous_hunk`,
-`open_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
+`open_editor`, `reuse_editor`, `copy_path`, `restore`, `add_comment`, `select_line`, `select_lines`,
 `manage_comments`, `toggle_comments`, `submit_review`, `toggle_viewed`,
 `toggle_unviewed`, `toggle_tree_heatmap`, `toggle_inline`, `increase_diff_context`,
 `decrease_diff_context`, `increase_diff_context_by_ten`,
