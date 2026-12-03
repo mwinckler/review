@@ -503,6 +503,14 @@ impl App {
             .is_some_and(|rows| rows.contains(&row))
     }
 
+    fn folder_file_pending(&self, path: &str) -> bool {
+        !self.rendering_rows.is_empty()
+            && self
+                .file_headings
+                .iter()
+                .any(|heading| heading.path == path && self.is_rendering_row(heading.row + 1))
+    }
+
     pub(crate) fn diff_cursor_row(&self) -> Option<usize> {
         self.directory_cursor.or_else(|| {
             self.line_selection
@@ -599,12 +607,7 @@ impl App {
         } else {
             saved.vertical
         };
-        let top = row.min(lines.saturating_sub(page));
-        if self.position().vertical != top {
-            self.position().vertical = top;
-            self.directory_cursor = None;
-            self.line_selection = None;
-        }
+        self.position().vertical = row.min(lines.saturating_sub(page));
         if ready {
             self.folder_restore = None;
         }
@@ -800,11 +803,10 @@ impl App {
         !self.rendering
             && self.hunk_actions.is_empty()
             && (self.selected_hunk().is_some()
-                || self.hunk_selection.as_ref().is_none_or(|location| {
-                    !self.file_headings.iter().any(|heading| {
-                        heading.path == location.path && self.is_rendering_row(heading.row + 1)
-                    })
-                }))
+                || self
+                    .hunk_selection
+                    .as_ref()
+                    .is_none_or(|location| !self.folder_file_pending(&location.path)))
     }
 
     pub fn editor_location(&self) -> Option<HunkLocation> {
@@ -1058,21 +1060,35 @@ impl App {
 
     fn follow_diff_selection(&mut self, page: usize, diff_lines: usize, cursor: Option<usize>) {
         match self.focus {
-            Focus::Diff if !self.rendering => match self.diff_scroll_mode {
-                DiffScrollMode::FollowCursor => {
-                    self.ensure_diff_cursor(page);
-                    self.keep_line_selection_visible(page, diff_lines, cursor);
+            Focus::Diff if !self.rendering => {
+                // A folder reflow temporarily replaces source lines with placeholders.
+                // Keep the source cursor until its file is ready instead of picking a new row.
+                if self.folder_restore.is_some()
+                    || self.line_selection.as_ref().is_some_and(|selection| {
+                        self.folder_file_pending(&selection.path)
+                            && selection.cursor_row(&self.source_lines).is_none()
+                    })
+                {
+                    return;
                 }
-                DiffScrollMode::FollowEnd => {
-                    let last = diff_lines.saturating_sub(1);
-                    if self.diff_cursor_row() != Some(last) {
-                        self.select_diff_line_at(last);
+                match self.diff_scroll_mode {
+                    DiffScrollMode::FollowCursor => {
+                        self.ensure_diff_cursor(page);
+                        self.keep_line_selection_visible(page, diff_lines, cursor);
                     }
-                    self.position().vertical = diff_lines.saturating_sub(page);
+                    DiffScrollMode::FollowEnd => {
+                        let last = diff_lines.saturating_sub(1);
+                        if self.diff_cursor_row() != Some(last) {
+                            self.select_diff_line_at(last);
+                        }
+                        self.position().vertical = diff_lines.saturating_sub(page);
+                    }
+                    DiffScrollMode::KeepCursorVisible => {
+                        self.keep_cursor_in_viewport(page, diff_lines)
+                    }
+                    DiffScrollMode::Independent => {}
                 }
-                DiffScrollMode::KeepCursorVisible => self.keep_cursor_in_viewport(page, diff_lines),
-                DiffScrollMode::Independent => {}
-            },
+            }
             Focus::Comments if matches!(self.diff_scroll_mode, DiffScrollMode::FollowCursor) => {
                 self.keep_thread_visible(page, diff_lines);
             }
