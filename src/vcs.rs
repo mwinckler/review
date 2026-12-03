@@ -536,21 +536,29 @@ impl Repository {
                 ", ",
                 "refs/heads/",
             ),
-            Backend::Jj => (
-                self.run(
-                    &[
-                        "log",
-                        "--no-graph",
-                        "-r",
-                        &format!("first_ancestors(first_parent(commit_id({head}))) & bookmarks()"),
-                        "-T",
-                        r#"commit_id ++ "\0" ++ local_bookmarks.filter(|b| !b.conflict()).map(|b| b.name()).join("\0") ++ "\n""#,
-                    ],
-                    false,
-                )?,
-                "\0",
-                "",
-            ),
+            Backend::Jj => {
+                // Use the nearest non-empty commit in ancestry order as the start
+                // of the search, while keeping the working copy as the comparison head.
+                let effective_head =
+                    format!("heads(first_ancestors(commit_id({head})) & ~empty())");
+                let parents =
+                    format!("first_ancestors(first_parent({effective_head})) & bookmarks()");
+                (
+                    self.run(
+                        &[
+                            "log",
+                            "--no-graph",
+                            "-r",
+                            &parents,
+                            "-T",
+                            r#"commit_id ++ "\0" ++ local_bookmarks.filter(|b| !b.conflict()).map(|b| b.name()).join("\0") ++ "\n""#,
+                        ],
+                        false,
+                    )?,
+                    "\0",
+                    "",
+                )
+            }
         };
         for line in String::from_utf8(output)?.lines() {
             let Some((id, names)) = line.split_once('\0') else {

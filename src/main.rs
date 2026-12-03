@@ -74,6 +74,7 @@ struct Cli {
     /// Omitted endpoints and @ select HEAD (Git) or the working copy (Jujutsu).
     /// Git also accepts BASE...HEAD for a merge-base comparison.
     /// With no revision arguments, compare against the nearest local branch or bookmark in first-parent history.
+    /// Jujutsu starts the search behind the nearest non-empty commit.
     #[arg(value_name = "REVSET|ID", conflicts_with_all = ["base", "head", "resume", "forget_selection"])]
     comparison: Option<String>,
     /// Repository directory (defaults to the current directory)

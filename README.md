@@ -131,12 +131,13 @@ to the empty tree for an initial commit. Each endpoint accepts the selected
 backend's revision syntax and resolves to one revision. Quote expressions
 containing shell metacharacters.
 
-Bare `review` walks back from Git `HEAD` or Jujutsu `@` along the first-parent
-history to find the nearest ancestor with a local branch or bookmark. It compares
-those snapshots directly: if that parent is `my-feature`, it runs the equivalent
-of `review my-feature..`. When several names point to the same ancestor, `master`
-takes precedence, then alphabetical order. If there is no named parent, Review
-uses the merge base with `master`.
+Bare `review` searches first-parent history for a base with a local branch or
+bookmark. In Git, the search starts at the parent of `HEAD`. In Jujutsu, it skips
+leading empty commits and starts at the parent of the nearest non-empty commit.
+The comparison still ends at Git `HEAD` or Jujutsu `@`: if the base is
+`my-feature`, it runs the equivalent of `review my-feature..`. When several names
+point to the same ancestor, `master` takes precedence, then alphabetical order.
+If there is no named parent, Review uses the merge base with `master`.
 
 Use `--base` with an optional `--head` to compare from their unique merge base.
 Git's positional `BASE...HEAD` uses the same merge-base behavior.
