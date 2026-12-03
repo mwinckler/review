@@ -14,8 +14,8 @@ use crate::{
     app::{App, Focus},
     gitlab::{OpenMergeRequest, ReviewStatus},
     gitlab_review::{
-        ReviewDecision, SubmissionKind, SubmissionPreview, acknowledge_retry, pending_comments,
-        pending_replies,
+        ReviewDecision, SubmissionDraft, SubmissionKind, SubmissionPreview, acknowledge_retry,
+        pending_comments, pending_replies,
     },
     gitlab_worker::GitLabJob,
     input, markdown,
@@ -39,15 +39,20 @@ pub struct SubmissionDialog {
 
 impl SubmissionDialog {
     pub fn new(review: &Review) -> Self {
-        let attempt = review
-            .gitlab
-            .as_ref()
-            .and_then(|gitlab| gitlab.publication.attempt.as_ref());
-        let summary = attempt
-            .map(|attempt| attempt.summary.clone())
-            .unwrap_or_default();
+        let publication = review.gitlab.as_ref().map(|gitlab| &gitlab.publication);
+        let attempt = publication.and_then(|publication| publication.attempt.as_ref());
+        let draft = publication
+            .filter(|publication| !publication.pending_decision())
+            .and_then(|publication| publication.draft.as_ref());
+        let (summary, decision) = if let Some(draft) = draft {
+            (draft.summary.clone(), draft.decision)
+        } else if let Some(attempt) = attempt {
+            (attempt.summary.clone(), attempt.decision)
+        } else {
+            (String::new(), ReviewDecision::default())
+        };
         Self {
-            decision: attempt.map_or(ReviewDecision::default(), |attempt| attempt.decision),
+            decision,
             cursor: summary.len(),
             summary,
             selection: 0,
@@ -69,15 +74,28 @@ impl SubmissionDialog {
                 .as_ref()
                 .is_some_and(|gitlab| gitlab.publication.pending_decision())
     }
-
-    pub fn insert(&mut self, review: &Review, value: &str) {
-        if self.accepts_text(review) {
-            input::insert(&mut self.summary, &mut self.cursor, value);
-        }
-    }
 }
 
 impl App {
+    fn save_submission_draft(&mut self, dialog: &SubmissionDialog) {
+        let publication = &mut self.review.gitlab.as_mut().expect("MR session").publication;
+        publication.draft = Some(SubmissionDraft {
+            summary: dialog.summary.clone(),
+            decision: dialog.decision,
+        });
+        self.dirty = true;
+    }
+
+    pub fn paste_submission_summary(&mut self, value: &str) {
+        if let Some(mut dialog) = self.submission_dialog.take() {
+            if dialog.accepts_text(&self.review) {
+                input::insert(&mut dialog.summary, &mut dialog.cursor, value);
+                self.save_submission_draft(&dialog);
+            }
+            self.submission_dialog = Some(dialog);
+        }
+    }
+
     pub(crate) fn open_submission(&mut self) {
         if self.resume_comment_draft() {
             return;
@@ -151,10 +169,15 @@ impl App {
         } else if key.code == KeyCode::Char('o') && key.modifiers.contains(KeyModifiers::CONTROL) {
             dialog.decision = dialog.decision.next();
             dialog.message.clear();
+            self.save_submission_draft(&dialog);
         } else if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             dialog.summary_focused = !dialog.summary_focused;
         } else if dialog.summary_focused {
+            let previous = dialog.summary.clone();
             input::multiline(&mut dialog.summary, &mut dialog.cursor, key);
+            if dialog.summary != previous {
+                self.save_submission_draft(&dialog);
+            }
         } else {
             let count =
                 pending_comments(&self.review).count() + pending_replies(&self.review).count();
@@ -281,14 +304,31 @@ pub(crate) fn draw_submission(frame: &mut Frame, app: &App, dialog: &SubmissionD
                 };
                 (prompt.into(), "y approve · n / Esc cancel".into())
             }
-            SubmissionKind::Feedback => (
-                format!(
+            SubmissionKind::Feedback => {
+                let mut prompt = format!(
                     "Publish {} comments/replies and a summary? Includes {} existing drafts from outside this session. ALL your pending MR drafts will be published.",
                     preview.comment_ids.len(),
                     preview.external_drafts
-                ),
-                format!("y submit review ({}) · n / Esc edit", decision.label()),
-            ),
+                );
+                if preview.mr_changed {
+                    prompt.push_str(" The MR changed since review.");
+                    if decision == ReviewDecision::Approve {
+                        prompt.push_str(" Feedback will publish without approval.");
+                    }
+                }
+                let unpositioned = preview.unpositioned_comments();
+                if unpositioned > 0 {
+                    prompt.push_str(&format!(
+                        " Comments posted as MR notes with original source: {unpositioned}."
+                    ));
+                }
+                let label = if preview.mr_changed && decision == ReviewDecision::Approve {
+                    ReviewDecision::Comment.label()
+                } else {
+                    decision.label()
+                };
+                (prompt, format!("y submit review ({label}) · n / Esc edit"))
+            }
         }
     } else if pending {
         (

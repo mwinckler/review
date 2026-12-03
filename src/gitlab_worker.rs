@@ -24,7 +24,10 @@ pub enum GitLabJob {
 }
 
 pub enum GitLabOutcome {
-    Refreshed(usize),
+    Refreshed {
+        invalidated: usize,
+        checkout_error: Option<String>,
+    },
     DiscussionsLoaded,
     Preview(SubmissionPreview),
     Published(String),
@@ -55,49 +58,90 @@ impl GitLabWorker {
         );
         GitLab::require_cli(&repo.root)?;
         let repo = repo.clone();
-        self.thread = Some(thread::Builder::new().name("gitlab".into()).spawn(move || {
-            let result = catch_unwind(AssertUnwindSafe(|| -> Result<GitLabOutcome> {
-                let context = saved.review.gitlab.as_ref().context("Open a GitLab MR first")?.clone();
-                let client = GitLab::new(&repo, &context.project);
-                match job {
-                    GitLabJob::Discussions => {
-                        client.load_discussions(
-                            saved.review.gitlab.as_mut().expect("MR session"),
-                            &saved.review.comparison,
-                            &saved.review.changes,
-                        )
-                            .context("Reloading comments (cached discussions retained)")?;
-                        lock.save(&mut saved)?;
-                        Ok(GitLabOutcome::DiscussionsLoaded)
-                    }
-                    GitLabJob::Refresh => {
-                        ensure!(context.publication.attempt.is_none(), "A pending draft review is saved. Finish it in GitLab or start a fresh MR review; P rechecks its receipts");
-                        if !context.external_workspace {
-                            repo.ensure_clean()?;
+        self.thread = Some(
+            thread::Builder::new()
+                .name("gitlab".into())
+                .spawn(move || {
+                    let result = catch_unwind(AssertUnwindSafe(|| -> Result<GitLabOutcome> {
+                        let context = saved
+                            .review
+                            .gitlab
+                            .as_ref()
+                            .context("Open a GitLab MR first")?
+                            .clone();
+                        let client = GitLab::new(&repo, &context.project);
+                        match job {
+                            GitLabJob::Discussions => {
+                                client
+                                    .load_discussions(
+                                        saved.review.gitlab.as_mut().expect("MR session"),
+                                        &saved.review.comparison,
+                                        &saved.review.changes,
+                                    )
+                                    .context("Reloading comments (cached discussions retained)")?;
+                                lock.save(&mut saved)?;
+                                Ok(GitLabOutcome::DiscussionsLoaded)
+                            }
+                            GitLabJob::Refresh => {
+                                let mut prepared = client.prepare(
+                                    &repo,
+                                    &context.remote,
+                                    context.merge_request.iid,
+                                )?;
+                                let checkout_error = if context.external_workspace {
+                                    None
+                                } else {
+                                    prepared
+                                        .checkout
+                                        .checkout_direct(&repo)
+                                        .err()
+                                        .map(|error| format!("{error:#}"))
+                                };
+                                prepared.gitlab.external_workspace = context.external_workspace;
+                                prepared.gitlab.publication = context.publication;
+                                if let Some(attempt) = &mut prepared.gitlab.publication.attempt
+                                    && attempt.decision == ReviewDecision::Approve
+                                    && attempt.reviewed_mr.is_none()
+                                {
+                                    attempt.reviewed_mr = Some(context.merge_request);
+                                }
+                                prepared.gitlab.replies = context.replies;
+                                let invalidated = saved
+                                    .review
+                                    .reconcile(prepared.comparison, prepared.changes);
+                                saved.review.gitlab = Some(prepared.gitlab);
+                                lock.save(&mut saved)?;
+                                Ok(GitLabOutcome::Refreshed {
+                                    invalidated,
+                                    checkout_error,
+                                })
+                            }
+                            GitLabJob::Preview { summary, decision } => Ok(
+                                match client
+                                    .preview_submission(&mut saved, &lock, &summary, decision)?
+                                {
+                                    SubmissionCheck::Ready(preview) => {
+                                        GitLabOutcome::Preview(preview)
+                                    }
+                                    SubmissionCheck::Published(message) => {
+                                        GitLabOutcome::Published(message)
+                                    }
+                                },
+                            ),
+                            GitLabJob::Publish(preview) => client
+                                .submit_review(&mut saved, &lock, &preview)
+                                .map(GitLabOutcome::Published),
                         }
-                        let mut prepared = client.prepare(&repo, &context.remote, context.merge_request.iid)?;
-                        if !context.external_workspace {
-                            prepared.checkout.checkout_direct(&repo)?;
-                        }
-                        prepared.gitlab.external_workspace = context.external_workspace;
-                        prepared.gitlab.publication = context.publication;
-                        prepared.gitlab.replies = context.replies;
-                        let invalidated = saved.review.reconcile(prepared.comparison, prepared.changes);
-                        saved.review.gitlab = Some(prepared.gitlab);
-                        lock.save(&mut saved)?;
-                        Ok(GitLabOutcome::Refreshed(invalidated))
-                    }
-                    GitLabJob::Preview { summary, decision } => {
-                        Ok(match client.preview_submission(&mut saved, &lock, &summary, decision)? {
-                            SubmissionCheck::Ready(preview) => GitLabOutcome::Preview(preview),
-                            SubmissionCheck::Published(message) => GitLabOutcome::Published(message),
-                        })
-                    }
-                    GitLabJob::Publish(preview) => client.submit_review(&mut saved, &lock, &preview).map(GitLabOutcome::Published),
-                }
-            })).map_err(|_| "GitLab worker failed; recheck the saved submission before retrying".to_owned()).and_then(|result| result.map_err(|error| format!("{error:#}")));
-            GitLabReply { saved, result }
-        }).context("starting GitLab worker")?);
+                    }))
+                    .map_err(|_| {
+                        "GitLab worker failed; recheck the saved submission before retrying"
+                            .to_owned()
+                    })
+                    .and_then(|result| result.map_err(|error| format!("{error:#}")));
+                    GitLabReply { saved, result }
+                })
+                .context("starting GitLab worker")?,
+        );
         Ok(())
     }
 

@@ -13,6 +13,7 @@ use crate::{
     gitlab_comments::{Discussion, DiscussionReply},
     state::Review,
     store::{SavedSession, SessionLock, now_millis},
+    ui::display_path,
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -20,6 +21,14 @@ pub struct Publication {
     pub user_id: Option<u64>,
     pub comments: BTreeMap<String, RemoteComment>,
     pub attempt: Option<ReviewAttempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) draft: Option<SubmissionDraft>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct SubmissionDraft {
+    pub(crate) summary: String,
+    pub(crate) decision: ReviewDecision,
 }
 
 impl Publication {
@@ -80,12 +89,24 @@ pub struct RemoteComment {
     pub marker: String,
     pub note: String,
     pub position: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    staged_position: Option<Value>,
     pub draft_id: Option<u64>,
     pub note_id: Option<u64>,
     pub discussion_id: Option<String>,
     pub uncertain: bool,
     #[serde(default)]
     pub in_reply_to_discussion_id: Option<String>,
+}
+
+impl RemoteComment {
+    fn matches(&self, draft: &DraftNote) -> bool {
+        draft.matches(
+            &self.note,
+            self.staged_position.as_ref().unwrap_or(&self.position),
+            self.in_reply_to_discussion_id.as_deref(),
+        )
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +123,8 @@ pub struct ReviewAttempt {
     pub decision: ReviewDecision,
     #[serde(default)]
     pub feedback_published: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reviewed_mr: Option<MergeRequest>,
 }
 
 impl ReviewAttempt {
@@ -130,10 +153,22 @@ pub struct SubmissionPreview {
     pub external_drafts: usize,
     pub decision: ReviewDecision,
     pub kind: SubmissionKind,
+    pub(crate) mr_changed: bool,
     user_id: u64,
     refs: DiffRefs,
     notes: Vec<PreparedNote>,
     foreign: Vec<DraftNote>,
+}
+
+const DEFAULT_SUMMARY: &str = "Review completed.";
+
+impl SubmissionPreview {
+    pub(crate) fn unpositioned_comments(&self) -> usize {
+        self.notes
+            .iter()
+            .filter(|note| note.position.is_null() && note.in_reply_to_discussion_id.is_none())
+            .count()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,11 +200,32 @@ impl DraftNote {
                 self.discussion_id.as_deref() == Some(id)
             } else {
                 self.discussion_id.is_none()
-                    && self
-                        .position
-                        .as_ref()
-                        .is_some_and(|actual| contains(actual, position))
+                    && if position.is_null() {
+                        self.position
+                            .as_ref()
+                            .is_none_or(|actual| actual["head_sha"].is_null())
+                    } else {
+                        self.position
+                            .as_ref()
+                            .is_some_and(|actual| contains(actual, position))
+                    }
             }
+    }
+
+    fn matches_created(&self, note: &str, position: &Value, discussion_id: Option<&str>) -> bool {
+        const REFS: [&str; 3] = ["base_sha", "start_sha", "head_sha"];
+        self.matches(note, position, discussion_id)
+            // GitLab can relocate an inline note on creation. Pin its returned position
+            // after the write so subsequent checks still detect edits to the staged draft.
+            || (self.note == note
+                && discussion_id.is_none()
+                && self.discussion_id.is_none()
+                && !position.is_null()
+                && self.position.as_ref().is_some_and(|actual| {
+                    actual["position_type"] == "text"
+                        && REFS.iter().all(|key| actual[key].as_str().is_some())
+                        && REFS.iter().any(|key| actual[key] != position[key])
+                }))
     }
 }
 
@@ -179,6 +235,16 @@ struct DiffVersion {
     base_commit_sha: String,
     head_commit_sha: String,
     start_commit_sha: String,
+}
+
+impl DiffVersion {
+    fn refs(&self) -> DiffRefs {
+        DiffRefs {
+            base_sha: self.base_commit_sha.clone(),
+            head_sha: self.head_commit_sha.clone(),
+            start_sha: self.start_commit_sha.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -227,6 +293,7 @@ pub fn acknowledge_retry(review: &mut Review) {
             if receipt.uncertain {
                 receipt.uncertain = false;
                 receipt.draft_id = None;
+                receipt.staged_position = None;
             }
         }
         if let Some(attempt) = &mut gitlab.publication.attempt {
@@ -240,6 +307,77 @@ pub fn acknowledge_retry(review: &mut Review) {
 }
 
 impl GitLab {
+    fn prepare_line_notes(&self, review: &Review) -> Result<Vec<PreparedNote>> {
+        let context = review.gitlab.as_ref().expect("MR session");
+        let endpoint = context.merge_request.endpoint();
+        let saved_refs = context.merge_request.refs()?;
+        let versions: Vec<DiffVersion> = if pending_comments(review)
+            .any(|comment| !context.publication.comments.contains_key(&comment.id))
+        {
+            self.list(&format!("{endpoint}/versions?per_page=100"))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut cached_diffs = BTreeMap::new();
+        let mut notes = Vec::new();
+        for comment in pending_comments(review) {
+            let anchor = &comment.anchor;
+            let position = if let Some(receipt) = context.publication.comments.get(&comment.id) {
+                receipt.position.clone()
+            } else if let Some(version) = versions
+                .iter()
+                .filter(|version| {
+                    version.base_commit_sha == anchor.base_id
+                        && version.head_commit_sha == anchor.head_id
+                })
+                .min_by_key(|version| version.start_commit_sha != saved_refs.start_sha)
+            {
+                let diffs = cached_diffs.entry(version.id).or_insert_with(|| {
+                    self.get::<VersionDiffs>(&format!("{endpoint}/versions/{}", version.id))
+                        .map(|version| version.diffs)
+                        .unwrap_or_default()
+                });
+                position(comment, &version.refs(), diffs).unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            let body = if position.is_null() {
+                let commit = match anchor.side {
+                    DiffSide::Old => &anchor.base_id,
+                    DiffSide::New => &anchor.head_id,
+                };
+                let source = anchor
+                    .excerpt
+                    .lines()
+                    .map(|line| format!("\n    {line}"))
+                    .collect::<String>();
+                format!(
+                    "{}\n\nOriginal source ({} side, commit {}):\n\n    {}:{}-{}{}",
+                    comment.body,
+                    anchor.side.label(),
+                    display_path(commit),
+                    display_path(&anchor.path),
+                    anchor.start_line,
+                    anchor.end_line,
+                    source
+                )
+            } else {
+                comment.body.clone()
+            };
+            let hash = blake3::hash(&serde_json::to_vec(&(&body, &position))?).to_hex();
+            let marker = format!("<!-- review:{}:{} -->", comment.id, &hash[..16]);
+            notes.push(PreparedNote {
+                id: comment.id.clone(),
+                note: format!("{body}\n\n{marker}"),
+                marker,
+                position,
+                in_reply_to_discussion_id: None,
+            });
+        }
+        Ok(notes)
+    }
+
     pub fn preview_submission(
         &self,
         saved: &mut SavedSession,
@@ -304,62 +442,23 @@ impl GitLab {
                 .is_some_and(|attempt| attempt.summary_uncertain),
             "The summary write has an uncertain outcome. Recheck with Ctrl-s; after verifying the MR on GitLab, use X to acknowledge a retry"
         );
-        let current = self.merge_request(context.merge_request.iid)?;
-        let refs = current.refs()?.clone();
-        ensure!(
-            current.same_version(&context.merge_request)?
-                && saved.review.comparison.base_id == refs.base_sha
-                && saved.review.comparison.head_id == refs.head_sha,
-            "MR changed since this review. Close this dialog and refresh with r before submitting"
-        );
-        if decision == ReviewDecision::Approve {
+        let reviewed = context
+            .publication
+            .attempt
+            .as_ref()
+            .filter(|attempt| decision == ReviewDecision::Approve && attempt.decision == decision)
+            .and_then(|attempt| attempt.reviewed_mr.as_ref())
+            .unwrap_or(&context.merge_request);
+        let current = self.fetch_open_mr(reviewed.iid)?;
+        let mr_changed = !current.same_version(reviewed).unwrap_or(false);
+        if decision == ReviewDecision::Approve && !mr_changed {
             let state = self.approval_state(&endpoint)?;
             ensure!(
                 state.approved(user.id) || state.user_can_approve != Some(false),
                 "GitLab does not allow this account to approve the MR. Choose another review decision."
             );
         }
-        let diffs = if pending_comments(&saved.review).next().is_some() {
-            let versions: Vec<DiffVersion> =
-                self.list(&format!("{endpoint}/versions?per_page=100"))?;
-            let version = versions
-                .iter()
-                .find(|version| {
-                    version.base_commit_sha == refs.base_sha
-                        && version.head_commit_sha == refs.head_sha
-                        && version.start_commit_sha == refs.start_sha
-                })
-                .context("GitLab's reviewed diff version is unavailable; refresh the MR")?;
-            let diff: VersionDiffs = self.get(&format!("{endpoint}/versions/{}", version.id))?;
-            diff.diffs
-        } else {
-            Vec::new()
-        };
-        let mut notes = Vec::new();
-        for comment in pending_comments(&saved.review) {
-            ensure!(
-                !comment.anchor.is_outdated(&saved.review.changes),
-                "{}:{} is outdated; update the local comment before submitting",
-                comment.anchor.path,
-                comment.anchor.start_line
-            );
-            let position = position(comment, &refs, &diffs).with_context(|| {
-                format!(
-                    "Comment at {}:{}",
-                    comment.anchor.path, comment.anchor.start_line
-                )
-            })?;
-            let hash = blake3::hash(&serde_json::to_vec(&(&comment.body, &position))?).to_hex();
-            let marker = format!("<!-- review:{}:{} -->", comment.id, &hash[..16]);
-            let note = format!("{}\n\n{marker}", comment.body);
-            notes.push(PreparedNote {
-                id: comment.id.clone(),
-                marker,
-                note,
-                position,
-                in_reply_to_discussion_id: None,
-            });
-        }
+        let mut notes = self.prepare_line_notes(&saved.review)?;
         for reply in pending_replies(&saved.review) {
             ensure!(
                 context
@@ -430,12 +529,16 @@ impl GitLab {
             && foreign.is_empty()
             && staged_summary.is_none()
         {
+            ensure!(
+                !mr_changed,
+                "The MR changed since this review. Refresh to approve its new version, or add feedback to publish without approval."
+            );
             SubmissionKind::Approval
         } else {
             SubmissionKind::Feedback
         };
         let summary = if !has_summary && kind == SubmissionKind::Feedback {
-            "Review completed.".to_owned()
+            DEFAULT_SUMMARY.to_owned()
         } else {
             summary.to_owned()
         };
@@ -449,8 +552,9 @@ impl GitLab {
             external_drafts: foreign.len(),
             decision,
             kind,
+            mr_changed,
             user_id: user.id,
-            refs,
+            refs: reviewed.refs()?.clone(),
             notes,
             foreign,
         }))
@@ -462,11 +566,14 @@ impl GitLab {
         lock: &SessionLock,
         approved: &SubmissionPreview,
     ) -> Result<String> {
-        let current =
+        let mut current =
             match self.preview_submission(saved, lock, &approved.summary, approved.decision)? {
                 SubmissionCheck::Ready(preview) => preview,
                 SubmissionCheck::Published(message) => return Ok(message),
             };
+        let mr_changed = current.mr_changed;
+        // A new MR version alone does not invalidate the confirmed feedback.
+        current.mr_changed = approved.mr_changed;
         ensure!(
             &current == approved,
             "Pending comments or GitLab drafts changed; preview the review again before publishing"
@@ -483,7 +590,15 @@ impl GitLab {
         if approved.kind == SubmissionKind::Approval {
             // The approval state itself lets a retry reconcile an uncertain response.
             self.approve_reviewed_version(&context.merge_request, approved.user_id)?;
-            Self::clear_attempt(saved, lock)?;
+            let publication = &mut saved
+                .review
+                .gitlab
+                .as_mut()
+                .expect("MR session")
+                .publication;
+            publication.draft = None;
+            publication.attempt = None;
+            lock.save(saved)?;
             return Ok("MR approved.".into());
         }
         let endpoint = context.merge_request.endpoint();
@@ -507,10 +622,14 @@ impl GitLab {
                 summary_uncertain: false,
                 decision: approved.decision,
                 feedback_published: false,
+                reviewed_mr: None,
             });
         attempt.summary.clone_from(&approved.summary);
         attempt.comment_ids.clone_from(&approved.comment_ids);
-        attempt.decision = approved.decision;
+        if attempt.decision != approved.decision || attempt.reviewed_mr.is_none() {
+            attempt.reviewed_mr = Some(context.merge_request.clone());
+            attempt.decision = approved.decision;
+        }
         saved
             .review
             .gitlab
@@ -539,6 +658,7 @@ impl GitLab {
                     marker: note.marker.clone(),
                     note: note.note.clone(),
                     position: note.position.clone(),
+                    staged_position: None,
                     draft_id: None,
                     note_id: None,
                     discussion_id: None,
@@ -551,7 +671,7 @@ impl GitLab {
             let mut body = json!({"note":note.note});
             if let Some(id) = &note.in_reply_to_discussion_id {
                 body["in_reply_to_discussion_id"] = json!(id);
-            } else {
+            } else if !note.position.is_null() {
                 body["position"] = note.position.clone();
             }
             let output = self.api(
@@ -563,7 +683,7 @@ impl GitLab {
             let draft: DraftNote =
                 serde_json::from_slice(&output).context("decoding the created GitLab draft")?;
             ensure!(
-                draft.matches(
+                draft.matches_created(
                     &note.note,
                     &note.position,
                     note.in_reply_to_discussion_id.as_deref()
@@ -580,6 +700,9 @@ impl GitLab {
                 .get_mut(&note.id)
                 .expect("write intent is saved");
             receipt.draft_id = Some(draft.id);
+            if !receipt.position.is_null() {
+                receipt.staged_position = draft.position;
+            }
             receipt.uncertain = false;
             lock.save(saved)?;
         }
@@ -633,11 +756,7 @@ impl GitLab {
                 .find(|receipt| receipt.draft_id == Some(draft.id))
             {
                 ensure!(
-                    draft.matches(
-                        &receipt.note,
-                        &receipt.position,
-                        receipt.in_reply_to_discussion_id.as_deref()
-                    ),
+                    receipt.matches(draft),
                     "A staged GitLab comment changed; preview again before publishing"
                 );
             } else if attempt.summary_draft_id == Some(draft.id) {
@@ -663,22 +782,14 @@ impl GitLab {
                         .any(|draft| Some(draft.id) == receipt.draft_id))),
             "GitLab drafts changed while preparing the review; preview again to confirm all pending drafts"
         );
-        let reviewed = &saved
-            .review
-            .gitlab
-            .as_ref()
-            .expect("MR session")
-            .merge_request;
+        let reviewed = attempt.reviewed_mr.as_ref().expect("reviewed MR");
         let user: User = self.get("user")?;
         ensure!(
             user.id == approved.user_id,
             "GitLab account changed before publication. Switch back to the account that staged the drafts."
         );
-        let latest = self.merge_request(reviewed.iid)?;
-        ensure!(
-            latest.same_version(reviewed)?,
-            "MR changed while preparing the review. Drafts are saved on GitLab; finish the review there, then reopen the MR to review its latest version"
-        );
+        let latest = self.fetch_open_mr(reviewed.iid)?;
+        let mr_changed = mr_changed || !latest.same_version(reviewed).unwrap_or(false);
         attempt.publishing = true;
         saved
             .review
@@ -688,7 +799,12 @@ impl GitLab {
             .publication
             .attempt = Some(attempt.clone());
         lock.save(saved)?;
-        let body = approved.decision.publish_body();
+        let decision = if approved.decision == ReviewDecision::Approve && mr_changed {
+            ReviewDecision::Comment
+        } else {
+            approved.decision
+        };
+        let body = decision.publish_body();
         self.api(
             "POST",
             &format!("{endpoint}/draft_notes/bulk_publish"),
@@ -708,6 +824,10 @@ impl GitLab {
             result?,
             "GitLab accepted the review; its published notes are not visible yet. Recheck with Ctrl-s before retrying"
         );
+        if approved.decision == ReviewDecision::Approve && mr_changed {
+            Self::clear_attempt(saved, lock)?;
+            return Ok("Feedback published. The MR changed, so approval was skipped.".into());
+        }
         if approved.decision != ReviewDecision::Comment {
             return Self::publication_message(self.check_published_feedback(
                 saved,
@@ -716,8 +836,13 @@ impl GitLab {
                 true,
             )?);
         }
+        let warning = if mr_changed {
+            " · MR changed since review"
+        } else {
+            ""
+        };
         Ok(format!(
-            "Review published · {} comments",
+            "Review published · {} comments{warning}",
             approved.notes.len()
         ))
     }
@@ -745,15 +870,12 @@ impl GitLab {
             .as_ref()
             .filter(|attempt| attempt.feedback_published)
             .context("The review's published feedback checkpoint is missing")?;
-        let reviewed = &context.merge_request;
+        let reviewed = attempt
+            .reviewed_mr
+            .as_ref()
+            .unwrap_or(&context.merge_request);
         let endpoint = reviewed.endpoint();
-        let refs = reviewed.refs()?.clone();
-        let latest = self
-            .merge_request(reviewed.iid)
-            .context("Review feedback was published. Check the MR to verify the decision")?;
-        let message = if !latest.same_version(reviewed)? {
-            "Feedback published. The MR changed during submission; check the decision on GitLab."
-        } else if attempt.decision == ReviewDecision::RequestChanges {
+        let message = if attempt.decision == ReviewDecision::RequestChanges {
             let reviewers = self
                 .reviewers(&endpoint)
                 .context("Feedback published. Ctrl-s rechecks the requested changes")?;
@@ -764,6 +886,13 @@ impl GitLab {
             } else {
                 "Feedback published. GitLab did not record the change request; check the MR in GitLab."
             }
+        } else if !self
+            .fetch_open_mr(reviewed.iid)
+            .context("Review feedback was published. Check the MR to verify the decision")?
+            .same_version(reviewed)
+            .unwrap_or(false)
+        {
+            "Feedback published. The MR changed, so approval was skipped."
         } else if confirm_approval {
             self.approve_reviewed_version(reviewed, user_id)
                 .context("Feedback was published. Ctrl-s rechecks the pending approval")?;
@@ -783,8 +912,9 @@ impl GitLab {
                     external_drafts: 0,
                     decision: ReviewDecision::Approve,
                     kind: SubmissionKind::PendingApproval,
+                    mr_changed: false,
                     user_id,
-                    refs,
+                    refs: reviewed.refs()?.clone(),
                     notes: Vec::new(),
                     foreign: Vec::new(),
                 }));
@@ -880,14 +1010,19 @@ fn reconcile(
             );
             if let Some(draft) = matches.first() {
                 ensure!(
-                    draft.matches(
-                        &receipt.note,
-                        &receipt.position,
-                        receipt.in_reply_to_discussion_id.as_deref()
-                    ),
+                    receipt.matches(draft)
+                        || (receipt.draft_id.is_none()
+                            && draft.matches_created(
+                                &receipt.note,
+                                &receipt.position,
+                                receipt.in_reply_to_discussion_id.as_deref()
+                            )),
                     "A GitLab draft was edited outside Review; inspect it before publishing"
                 );
                 receipt.draft_id = Some(draft.id);
+                if !receipt.position.is_null() {
+                    receipt.staged_position.clone_from(&draft.position);
+                }
                 receipt.uncertain = false;
             } else if receipt.draft_id.is_some() {
                 receipt.uncertain = true;
@@ -909,6 +1044,14 @@ fn reconcile(
                 .is_some_and(|receipt| receipt.note_id.is_some())),
             "The review summary was published but some comment receipts are missing; inspect the MR before retrying"
         );
+        if publication.draft.as_ref().is_some_and(|draft| {
+            let summary = draft.summary.trim();
+            draft.decision == attempt.decision
+                && (summary == attempt.summary
+                    || (summary.is_empty() && attempt.summary == DEFAULT_SUMMARY))
+        }) {
+            publication.draft = None;
+        }
         if attempt.decision == ReviewDecision::Comment {
             publication.attempt = None;
         } else {

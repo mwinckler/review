@@ -12,7 +12,6 @@ use crate::{
     app::{App, Focus},
     comment_dialog::{CommentDialog, LineSelection, ReplyDraft},
     gitlab_comments::{CommentEntry, ThreadId},
-    gitlab_worker::GitLabJob,
     tree, ui,
 };
 
@@ -254,9 +253,6 @@ impl App {
                 thread.scroll = 0;
             }
             (KeyCode::Char('R'), false) => self.reply_to_thread(),
-            (KeyCode::Char('r'), false) => {
-                self.submission_action = self.review.gitlab.as_ref().map(|_| GitLabJob::Discussions)
-            }
             (KeyCode::Char('P'), false) if self.review.gitlab.is_some() => {
                 self.open_submission();
             }

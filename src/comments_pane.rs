@@ -14,7 +14,6 @@ use crate::{
     comments::DiffSide,
     gitlab_comments::CommentEntry,
     gitlab_review::pending_replies,
-    gitlab_worker::GitLabJob,
     markdown, ui,
 };
 
@@ -103,9 +102,6 @@ impl App {
             KeyCode::Char('e') if self.thread.is_some() => {
                 let id = self.thread.as_ref().expect("selected thread").id.clone();
                 self.edit_comment(&id);
-            }
-            KeyCode::Char('r') if self.review.gitlab.is_some() => {
-                self.submission_action = Some(GitLabJob::Discussions);
             }
             KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => {
                 self.set_focus(Focus::Diff);

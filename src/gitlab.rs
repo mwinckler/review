@@ -430,11 +430,16 @@ impl GitLab {
             .context("Checking GitLab reviewer status")
     }
 
+    pub(crate) fn fetch_open_mr(&self, iid: u64) -> Result<MergeRequest> {
+        let mr: MergeRequest =
+            self.get(&format!("{}/merge_requests/{iid}", self.project.endpoint()))?;
+        ensure!(mr.state == "opened", "MR !{iid} is {}", mr.state);
+        Ok(mr)
+    }
+
     pub fn merge_request(&self, iid: u64) -> Result<MergeRequest> {
         for attempt in 0..6 {
-            let mr: MergeRequest =
-                self.get(&format!("{}/merge_requests/{iid}", self.project.endpoint()))?;
-            ensure!(mr.state == "opened", "MR !{iid} is {}", mr.state);
+            let mr = self.fetch_open_mr(iid)?;
             if mr.refs().is_ok() {
                 return Ok(mr);
             }

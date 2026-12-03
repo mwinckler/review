@@ -1042,10 +1042,8 @@ fn run(
                     {
                         draft.insert(&text);
                         redraw = true;
-                    } else if app.focus == Focus::Comments
-                        && let Some(dialog) = &mut app.submission_dialog
-                    {
-                        dialog.insert(&app.review, &text);
+                    } else if app.focus == Focus::Comments && app.submission_dialog.is_some() {
+                        app.paste_submission_summary(&text);
                         redraw = true;
                     }
                 }
@@ -1249,12 +1247,7 @@ fn run(
                         .context("Selected file is no longer in the comparison")?;
                     let mode = if !matches!(workspace, WorkspaceState::Idle) {
                         EditorWorkspace::Snapshot
-                    } else if app
-                        .review
-                        .gitlab
-                        .as_ref()
-                        .is_some_and(|gitlab| gitlab.external_workspace)
-                    {
+                    } else if app.review.gitlab.is_some() {
                         EditorWorkspace::Verified
                     } else {
                         EditorWorkspace::Current
@@ -1299,7 +1292,13 @@ fn run(
                         list.selection = 0;
                     }
                 }
-                Ok(GitLabOutcome::Refreshed(invalidated)) => {
+                Ok(GitLabOutcome::Refreshed {
+                    invalidated,
+                    checkout_error,
+                }) => {
+                    if let Some(dialog) = &mut app.submission_dialog {
+                        dialog.preview = None;
+                    }
                     app.clear_revision_filter();
                     let workspace = if app
                         .review
@@ -1314,6 +1313,10 @@ fn run(
                     app.message = format!(
                         "MR snapshots refreshed{workspace} · {invalidated} viewed marks reset"
                     );
+                    if let Some(error) = checkout_error {
+                        app.message
+                            .push_str(&format!(" · Workspace checkout: {error}"));
+                    }
                     request_id = worker.cancel();
                     requested = None;
                 }

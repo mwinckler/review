@@ -286,8 +286,9 @@ identity and complete diff references are saved with the session, so resume and
 local comments retain their reviewed version. The header shows the MR's title and
 target/source branch labels with pinned snapshot IDs. Press `r` to fetch and
 prepare the latest MR version, preserving matching viewed markers and comment
-anchors. For plugin-managed reviews, `r` updates the review snapshots and
-leaves the workspace on its current checkout. GitLab requests and fetches have
+anchors, even while a submission is pending. The workspace stays on its current
+checkout when it is plugin-managed or when local work prevents a safe checkout.
+GitLab requests and fetches have
 a 90-second command timeout, and refresh runs in the background.
 
 ### Read existing GitLab comments
@@ -340,7 +341,8 @@ Staged replies remain attached to their submission receipts.
 Compose comments with `c` and save each locally with `Ctrl-s`. Press `Alt-p` to
 prepare a GitLab review in the comments pane. Use `Tab` to switch between the
 Markdown summary and pending comments/replies. Use `j` / `k` to select feedback
-and `PageUp` / `PageDown` to scroll its source and text.
+and `PageUp` / `PageDown` to scroll its source and text. The summary is saved
+locally as you edit, including when you close the dialog to refresh.
 
 Press `Ctrl-o` to cycle through **Comment**, **Approve**, and **Reject**.
 The summary border shows your choice next to a yellow chat bubble, green
@@ -364,9 +366,10 @@ preview and confirmation.
 
 Comments on added, removed, unchanged context, and renamed-file lines use GitLab's
 recorded diff positions. Inclusive ranges become multiline GitLab comments.
-Outdated anchors and lines outside GitLab's available diff are flagged for
-correction before staging. MR updates and retargeting require another refresh and
-review.
+If the MR has changed, Review warns you and lets you publish feedback against
+the version you reviewed. If GitLab's diff no longer has a usable position for
+a comment, Review posts it as an MR note with its original path, lines, and excerpt.
+Approval requires the reviewed version to still be current.
 
 Submission intents, draft IDs, and published-note receipts are saved after each
 step. Hidden identity markers associate remote notes with local comments, allowing
