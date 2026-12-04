@@ -542,6 +542,7 @@ Press `?` for the shortcut guide. Use `j` / `k` or the arrow keys to scroll,
 | `S` | Manage, rename, and forget saved sessions with multiselect |
 | `B` | Edit the comparison revisions for a local review. |
 | `n` / `Alt-n` | Go to the next or previous matching file or diff search result. |
+| `Ctrl-o` / `Ctrl-i` | Go back or forward through cursor checkpoints. |
 | `u` | Toggle the unviewed-only filter |
 | `T` | Toggle the tree heatmap. |
 | `i` | Toggle inline and side-by-side rendering |
@@ -569,9 +570,15 @@ own selection when it supports that override.
 Use the mouse wheel over the tree to browse files while keeping the current
 selection and diff. Scroll over the diff to move through its contents.
 
-Search and filtering are case-insensitive. Directory counts show progress across
-their changed files. Pressing `Space` on a folder in the tree marks all its changed
-files viewed, including nested files and files hidden by filters or collapsed folders.
+Search and filtering are case-insensitive. Use `Ctrl-o` and `Ctrl-i` to revisit
+earlier and later cursor locations after a search, hunk jump, or file change.
+A new jump after going back starts a new path through history. `Ctrl-i` requires
+a terminal that distinguishes it from `Tab`; use a `cursor_forward` key alias
+if yours sends both as `Tab`.
+
+Directory counts show progress across their changed files. Pressing `Space` on a
+folder in the tree marks all its changed files viewed, including nested files and
+files hidden by filters or collapsed folders.
 Pressing it on a fully viewed folder unmarks all its changed files.
 New reviews start on the topmost visible folder, or the first file if there
 are no folders. Select **All changes** at the top of the tree to see the entire
@@ -911,7 +918,8 @@ Actions: `up`, `down`, `left`, `right`, `focus_tree`, `focus_diff`, `first`, `la
 `decrease_diff_context`, `increase_diff_context_by_ten`,
 `decrease_diff_context_by_ten`, `toggle_fullscreen`, `search`, `flash`,
 `manage_sessions`, `edit_revisions`, `pick_revisions`,
-`next_match`, `previous_match`, `refresh`, `clear_filters`, `help`, `quit`.
+`next_match`, `previous_match`, `cursor_back`, `cursor_forward`, `refresh`,
+`clear_filters`, `help`, `quit`.
 
 ## Development
 

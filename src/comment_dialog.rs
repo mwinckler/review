@@ -25,6 +25,7 @@ pub struct LineTarget {
     pub end_line: usize,
 }
 
+#[derive(Clone)]
 pub struct LineSelection {
     pub path: String,
     pub side: DiffSide,

@@ -190,6 +190,7 @@ fn keyboard_help(bindings: &str) -> Paragraph<'static> {
                 "+/-, Shift-+/-   Change diff context by 1 or 10 lines.",
                 "/                Filter filenames or search diff text.",
                 "n / Alt-n        Jump to the next or previous match.",
+                "Ctrl-o / Ctrl-i  Go back or forward through cursor checkpoints.",
                 "Esc              Clear filters.",
             ],
         ),

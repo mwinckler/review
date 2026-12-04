@@ -94,7 +94,9 @@ impl App {
                 })
                 .map(CommentEntry::id);
         if let Some(id) = id {
+            let origin = self.cursor_checkpoint();
             self.open_thread(id, true);
+            self.record_cursor_jump(origin);
         } else {
             self.message =
                 "No thread on this line · ]c / [c next/previous thread · C all comments".into();
@@ -137,7 +139,9 @@ impl App {
             .unwrap_or(if forward { 0 } else { ids.len() - 1 });
         let full =
             self.focus != Focus::Comments || self.thread.as_ref().is_some_and(|thread| thread.full);
+        let origin = self.cursor_checkpoint();
         self.open_thread(ids[index].clone(), full);
+        self.record_cursor_jump(origin);
     }
 
     pub fn keep_thread_visible(&mut self, page: usize, lines: usize) {

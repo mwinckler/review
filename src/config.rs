@@ -224,6 +224,8 @@ fn action_keys(action: &str) -> Option<&'static [&'static str]> {
         "pick_revisions" => &["V"],
         "next_match" => &["n"],
         "previous_match" => &["Alt-n"],
+        "cursor_back" => &["Ctrl-o"],
+        "cursor_forward" => &["Ctrl-i"],
         "refresh" => &["r"],
         "clear_filters" => &["Esc"],
         "help" => &["?"],

@@ -24,6 +24,9 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, text::Text};
 
+pub(crate) mod cursor_history;
+use cursor_history::{Checkpoint, CursorHistory};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Tree,
@@ -67,6 +70,7 @@ pub struct Flash {
     pub labels: Vec<(usize, char)>,
     previous_focus: Focus,
     previous_fullscreen: bool,
+    origin: Option<Checkpoint>,
 }
 
 impl Flash {
@@ -157,6 +161,8 @@ pub struct App {
     horizontal_scroll_limit: u16,
     prefix: Option<(char, Option<usize>)>,
     search_original: String,
+    search_origin: Option<Checkpoint>,
+    cursor_history: CursorHistory,
 }
 
 impl App {
@@ -226,6 +232,8 @@ impl App {
             horizontal_scroll_limit: 0,
             prefix: None,
             search_original: String::new(),
+            search_origin: None,
+            cursor_history: CursorHistory::default(),
         };
         app.rebuild();
         app
@@ -441,6 +449,7 @@ impl App {
     }
 
     fn set_picked_diff(&mut self, diff: Option<PickedDiff>, previous_file: Option<&str>) {
+        self.cursor_history = CursorHistory::default();
         self.restore_pending_folder_position();
         self.clear_preview();
         self.revisions = None;
@@ -568,6 +577,22 @@ impl App {
     }
 
     pub fn folder_render_priority(&mut self, page: usize) -> (Range<usize>, Option<usize>) {
+        if let Some(path) = self
+            .cursor_history
+            .pending
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.folder_row.as_ref().map(|row| &row.path))
+            && let Some(heading) = self
+                .file_headings
+                .iter()
+                .find(|heading| &heading.path == path)
+            && self.is_rendering_row(heading.row + 1)
+        {
+            return (
+                heading.row..heading.row.saturating_add(page),
+                Some(heading.row),
+            );
+        }
         let top = self.position().vertical;
         let anchor = self
             .restoring_folder_heading()
@@ -728,6 +753,7 @@ impl App {
     }
 
     fn clear_preview(&mut self) {
+        self.cursor_history.pending = None;
         self.revision_preview = None;
         self.hunks.clear();
         self.source_lines.clear();
@@ -801,6 +827,7 @@ impl App {
 
     pub fn editor_preview_ready(&self) -> bool {
         !self.rendering
+            && self.cursor_history.pending.is_none()
             && self.hunk_actions.is_empty()
             && (self.selected_hunk().is_some()
                 || self
@@ -916,6 +943,8 @@ impl App {
                 }
             }
         };
+        let origin = self.cursor_checkpoint();
+        self.cursor_history.pending = None;
         let hunk = &self.hunks[index];
         self.line_selection = None;
         self.directory_cursor = (!self.file_headings.is_empty()).then_some(hunk.rows.start);
@@ -934,6 +963,7 @@ impl App {
             .min(lines.saturating_sub(page));
         self.position().horizontal = 0;
         self.focus = Focus::Diff;
+        self.record_cursor_jump(origin);
     }
 
     pub fn handle_mouse(
@@ -999,6 +1029,17 @@ impl App {
             return;
         }
         self.tree_scroll_offset = None;
+        let history_key = matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char('o' | 'i'), KeyModifiers::CONTROL)
+        );
+        let origin = if self.searching || self.flash.is_some() || history_key {
+            None
+        } else {
+            self.cursor_checkpoint()
+        };
+        let comments_overview = self.comments_overview_open();
+        let revisions = self.revisions;
         let before = self.folder_navigation();
         let cursor = self.diff_cursor_row();
         self.handle_input(key, page, diff_lines, terminal_width);
@@ -1012,6 +1053,24 @@ impl App {
         self.review.view.diff_focused = self.focus == Focus::Diff;
         self.review.view.comments_focused = self.focus == Focus::Comments;
         self.follow_diff_selection(page, diff_lines, cursor);
+        let explicit_jump = matches!(
+            (key.code, key.modifiers),
+            (
+                KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown,
+                _
+            ) | (
+                KeyCode::Char('G' | 'g'),
+                KeyModifiers::NONE | KeyModifiers::SHIFT
+            ) | (KeyCode::Char('b' | 'd' | 'f' | 'u'), KeyModifiers::CONTROL)
+        ) || (comments_overview && key.code == KeyCode::Enter);
+        if explicit_jump
+            || revisions != self.revisions
+            || origin
+                .as_ref()
+                .is_some_and(|origin| origin.path != self.review.view.active)
+        {
+            self.record_cursor_jump(origin);
+        }
         if !self.file_headings.is_empty() {
             self.remember_folder_top();
         }
@@ -1059,11 +1118,13 @@ impl App {
     }
 
     fn follow_diff_selection(&mut self, page: usize, diff_lines: usize, cursor: Option<usize>) {
+        self.restore_pending_cursor(diff_lines);
         match self.focus {
             Focus::Diff if !self.rendering => {
                 // A folder reflow temporarily replaces source lines with placeholders.
                 // Keep the source cursor until its file is ready instead of picking a new row.
-                if self.folder_restore.is_some()
+                if self.cursor_history.pending.is_some()
+                    || self.folder_restore.is_some()
                     || self.line_selection.as_ref().is_some_and(|selection| {
                         self.folder_file_pending(&selection.path)
                             && selection.cursor_row(&self.source_lines).is_none()
@@ -1257,6 +1318,8 @@ impl App {
             match key.code {
                 KeyCode::Enter => {
                     self.searching = false;
+                    let origin = self.search_origin.take();
+                    self.record_cursor_jump(origin);
                 }
                 KeyCode::Esc => {
                     if self.focus == Focus::Tree {
@@ -1265,6 +1328,7 @@ impl App {
                         self.diff_search = self.search_original.clone();
                     }
                     self.searching = false;
+                    self.search_origin = None;
                 }
                 KeyCode::Backspace => {
                     if self.focus == Focus::Tree {
@@ -1302,6 +1366,12 @@ impl App {
             } else {
                 self.handle_comment_dialog(key, page);
             }
+            return;
+        }
+        if let (KeyCode::Char(ch @ ('o' | 'i')), KeyModifiers::CONTROL) = (key.code, key.modifiers)
+        {
+            self.prefix = None;
+            self.travel_cursor_history(ch == 'i', diff_lines);
             return;
         }
         if let (KeyCode::PageDown | KeyCode::PageUp, KeyModifiers::ALT) = (key.code, key.modifiers)
@@ -1672,6 +1742,7 @@ impl App {
                     self.diff_search.clone()
                 };
                 if self.focus == Focus::Tree {
+                    self.search_origin = self.cursor_checkpoint();
                     self.review.view.filter.clear();
                     self.rebuild();
                 } else {
@@ -1685,6 +1756,7 @@ impl App {
                     labels: Vec::new(),
                     previous_focus: self.focus,
                     previous_fullscreen: self.review.view.fullscreen,
+                    origin: self.cursor_checkpoint(),
                 });
                 self.focus = Focus::Tree;
                 self.review.view.fullscreen = false;
@@ -1752,9 +1824,12 @@ impl App {
         };
         if let Some(heading) = target {
             let row = heading.row;
+            let origin = self.cursor_checkpoint();
+            self.cursor_history.pending = None;
             self.hunk_selection = None;
             self.select_diff_line_at(row);
             self.position().horizontal = 0;
+            self.record_cursor_jump(origin);
         }
     }
 
@@ -1864,6 +1939,7 @@ impl App {
             KeyCode::Enter => {
                 if let Some(index) = flash.matches.first() {
                     self.select(*index);
+                    self.record_cursor_jump(flash.origin);
                     return;
                 }
             }
@@ -1877,6 +1953,7 @@ impl App {
             {
                 if let Some((index, _)) = flash.labels.iter().find(|(_, label)| *label == ch) {
                     self.select(*index);
+                    self.record_cursor_jump(flash.origin);
                     return;
                 }
                 flash.query.push(ch);
@@ -2006,6 +2083,11 @@ impl App {
                     .to_lowercase()
                     .contains(&needle)
             {
+                if index == start {
+                    return;
+                }
+                let origin = self.cursor_checkpoint();
+                self.cursor_history.pending = None;
                 self.folder_restore = None;
                 self.position().vertical = index;
                 if !self.file_headings.is_empty() {
@@ -2015,6 +2097,8 @@ impl App {
                 if !self.file_headings.is_empty() {
                     self.remember_folder_top();
                 }
+                self.dirty = true;
+                self.record_cursor_jump(origin);
                 return;
             }
         }
