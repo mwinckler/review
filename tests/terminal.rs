@@ -176,7 +176,7 @@ fn single_line_highlights_and_ranges_save_comments_at_the_chosen_lines() {
         terminal.send(b"\x1b[200~Chosen single line\x1b[201~\x13");
         terminal.wait_until(|text| text.contains("saved"));
         terminal.output.clear();
-        terminal.send(b"\x08vkc");
+        terminal.send(b"vkc");
         terminal.wait_until(|text| text.contains("New line comment"));
         terminal.send(b"\x1b[200~Chosen range\x1b[201~\x13\x03");
         assert!(terminal.finish().success(), "{}", terminal.output);

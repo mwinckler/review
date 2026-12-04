@@ -716,8 +716,9 @@ Comment and reply composers open in the comments pane in Vim Insert mode.
 The selected source range stays visible in the diff while composing. Type or paste
 multiline text; `Enter` adds a newline and arrows move the text cursor. `Esc` or
 `Ctrl-[` switches to Normal mode, and the editor displays its current mode. `Ctrl-s` saves
-the comment locally and opens its thread in the pane. `Tab` / `Shift-Tab` cycle
-between the body and the inclusive start/end line fields for a new comment.
+the comment locally, shows its thread, and returns focus to the diff.
+`Tab` / `Shift-Tab` cycle between the body and the inclusive start/end line fields
+for a new comment.
 `Ctrl-u` clears a line field. These fields also support renderers with custom output. `Ctrl-q`
 discards the draft. `Ctrl-p` toggles the rendered Markdown preview.
 

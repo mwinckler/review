@@ -324,6 +324,7 @@ fn composer_validates_ranges_edits_unicode_multiline_text_and_saves_only_explici
     assert!(app.comments_changed);
     assert!(app.comment_dialog.is_none());
     assert!(app.thread.as_ref().unwrap().full);
+    key(&mut app, KeyCode::Tab);
     key(&mut app, KeyCode::Char('e'));
     let Some(CommentDialog::Compose(draft)) = &mut app.comment_dialog else {
         panic!("edit draft");

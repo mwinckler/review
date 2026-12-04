@@ -906,6 +906,7 @@ impl App {
                             self.dirty = true;
                             self.comments_changed = true;
                             self.open_thread(id, true);
+                            self.set_focus(Focus::Diff);
                             self.message = "Comment saved locally.".into();
                             return;
                         }
