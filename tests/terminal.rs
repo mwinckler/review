@@ -167,7 +167,7 @@ fn single_line_highlights_and_ranges_save_comments_at_the_chosen_lines() {
         let mut terminal = Pty::spawn(command);
         terminal.wait_until(|text| text.contains("second();"));
         terminal.output.clear();
-        terminal.send(b"j");
+        terminal.send(b"n");
         terminal.wait_until(|text| text.contains("second();"));
         terminal.output.clear();
         terminal.send(b"\tljjc");
@@ -229,7 +229,7 @@ fn line_comments_autosave_resume_and_write_source_todos_only_after_confirmation(
         let mut terminal = Pty::spawn(start);
         terminal.wait_until(|text| text.contains("second();"));
         terminal.output.clear();
-        terminal.send(b"j");
+        terminal.send(b"n");
         // Ratatui skips unchanged cells; the first call can be split across writes.
         terminal.wait_until(|text| text.contains("second();"));
         terminal.send(b"Vjx");
@@ -1103,7 +1103,7 @@ fn exercise_positional_comparison(backend: Backend) {
     start.arg("main..feature");
     let mut terminal = Pty::spawn(start);
     terminal.wait_until(|text| text.contains("Changed files"));
-    terminal.send(b" q");
+    terminal.send(b"/main.rs\rj q");
     assert!(terminal.finish().success(), "{}", terminal.output);
     let saved = store.list().unwrap().remove(0);
     assert_eq!(saved.review.comparison.base_id, base_id);
@@ -1202,7 +1202,7 @@ fn exercise_directory_preview(backend: Backend) {
     first.args(["--base", "main", "--head", "directory"]);
     let mut terminal = Pty::spawn(first);
     terminal.wait_until(|text| text.contains("Changed files"));
-    terminal.send(b"/main.rs\rh");
+    terminal.send(b"/main.rs\rj");
     terminal.wait_until(|text| text.contains("src/lib.rs") && text.contains("src/nested/lib.rs"));
     terminal.send(b"\x0cG");
     terminal.wait_until(|_| {
@@ -1315,7 +1315,7 @@ fn exercise_default_launch(backend: Backend) {
 
     let mut terminal = Pty::spawn(command());
     terminal.wait_until(|text| text.contains("Changed files"));
-    terminal.send(b" q");
+    terminal.send(b"q");
     assert!(terminal.finish().success(), "{}", terminal.output);
     let first = store.list().unwrap().remove(0);
     assert_eq!(first.review.comparison.base_ref, "master");
@@ -1323,9 +1323,9 @@ fn exercise_default_launch(backend: Backend) {
     assert_eq!(first.review.comparison.base_id, expected.base_id);
     assert_eq!(first.review.comparison.head_id, expected.head_id);
     assert_eq!(first.repository, fixture.path().canonicalize().unwrap());
-    assert_eq!(first.review.viewed.len(), 1);
-    assert_eq!(first.review.view.selected, "src/");
-    assert_eq!(first.review.view.active, "src/");
+    assert!(first.review.viewed.is_empty());
+    assert_eq!(first.review.view.selected, "/");
+    assert_eq!(first.review.view.active, "/");
 
     let mut terminal = Pty::spawn(command());
     terminal.wait_until(|text| text.contains("Changed files"));
@@ -1334,9 +1334,11 @@ fn exercise_default_launch(backend: Backend) {
     assert_ne!(sessions[0].id, first.id);
     assert_eq!(sessions[0].review.comparison.base_ref, "master");
     assert!(sessions[0].review.viewed.is_empty());
-    terminal.send(b" q");
+    terminal.send(b"/main.rs\rj q");
     assert!(terminal.finish().success(), "{}", terminal.output);
     let latest = store.list().unwrap().remove(0);
+    assert_eq!(latest.review.view.selected, "src/");
+    assert_eq!(latest.review.viewed.len(), 1);
 
     let mut resume = command();
     resume.arg("--resume");

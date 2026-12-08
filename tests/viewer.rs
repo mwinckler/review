@@ -36,7 +36,7 @@ fn change(path: &str) -> Change {
 }
 
 fn review() -> Review {
-    Review::new(
+    let mut review = Review::new(
         Comparison {
             base_ref: "main".into(),
             head_ref: "feature".into(),
@@ -83,7 +83,9 @@ fn review() -> Review {
             change("src/a.rs"),
             change("src/nested/b.rs"),
         ],
-    )
+    );
+    review.view.selected = "src/".into();
+    review
 }
 
 fn key(app: &mut App, code: KeyCode) {

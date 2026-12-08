@@ -150,7 +150,10 @@ impl Review {
             comparison,
             changes,
             viewed: BTreeMap::new(),
-            view: ViewState::default(),
+            view: ViewState {
+                selected: tree::ALL_CHANGES_PATH.into(),
+                ..ViewState::default()
+            },
             comments: Vec::new(),
             gitlab: None,
         }

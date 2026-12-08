@@ -580,9 +580,8 @@ Directory counts show progress across their changed files. Pressing `Space` on a
 folder in the tree marks all its changed files viewed, including nested files and
 files hidden by filters or collapsed folders.
 Pressing it on a fully viewed folder unmarks all its changed files.
-New reviews start on the topmost visible folder, or the first file if there
-are no folders. Select **All changes** at the top of the tree to see the entire
-comparison in one diff pane. From the tree, `gg` or `Home` selects it, and
+New reviews start on **All changes** at the top of the tree, which shows the
+entire comparison in one diff pane. From the tree, `gg` or `Home` selects it, and
 `Enter` focuses its diff. Highlighting a folder shows a combined diff of its
 changed descendants. Both previews include files hidden by tree filters and
 collapsed folders. File diffs appear as they finish rendering. Review prioritizes
