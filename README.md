@@ -688,11 +688,10 @@ using lowercase labels first, then uppercase labels for additional matches.
 Press each label exactly as displayed. Keep typing to narrow the case-insensitive
 matches; `Backspace` edits the fragment, and `Enter` selects the first match.
 
-The typed fragment highlights within each matching name. Jump labels overlay the
-second character after each match, keeping its next character visible. Repeated
-matches in the same entry share a jump key. Labels leave other matches and their
-continuations visible, and use letters that keep every visible query extension
-available for typing.
+The typed fragment highlights within each matching name. Jump labels sit
+immediately after the highlighted text. Repeated matches in the same entry
+share a jump key. Labels preserve the highlighted text and use letters that keep
+every visible query extension available for typing.
 
 Flash searches the visible tree entries, respecting filters and collapsed folders.
 It reveals the tree from a full-width diff and focuses the tree after a jump.

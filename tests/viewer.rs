@@ -1447,11 +1447,11 @@ fn flash_uses_lowercase_then_uppercase_labels_to_jump_to_distinct_rows() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     for (row, label) in &flash.labels {
-        let cell = &buffer[(13, *row as u16 + 2)];
+        let cell = &buffer[(12, *row as u16 + 2)];
         assert_eq!(cell.symbol(), label.to_string());
         assert_eq!(cell.bg, Color::Yellow);
     }
-    assert_eq!(buffer[(13, 55)].symbol(), ".");
+    assert_eq!(buffer[(12, 55)].symbol(), "_");
     key(&mut app, KeyCode::Esc);
     for (label, expected_row, modifiers) in [
         ('A', 26, KeyModifiers::SHIFT),
@@ -1482,7 +1482,7 @@ fn flash_uses_lowercase_then_uppercase_labels_to_jump_to_distinct_rows() {
 }
 
 #[test]
-fn flash_highlights_each_typed_match_and_overlays_labels_after_the_next_letter() {
+fn flash_highlights_each_typed_match_and_overlays_labels_immediately_after_it() {
     let mut review = review();
     review.changes = vec![change("xxTESTabc_TESTdef.rs")];
     let mut app = App::new(review);
@@ -1508,17 +1508,7 @@ fn flash_highlights_each_typed_match_and_overlays_labels_after_the_next_letter()
                 assert!(cell.modifier.contains(Modifier::BOLD));
             }
             let next = 3 + (start + length + 1) as u16;
-            assert_eq!(
-                buffer[(next, row)].symbol(),
-                app.rows[app.selection]
-                    .name()
-                    .chars()
-                    .nth(start + length + 1)
-                    .unwrap()
-                    .to_string()
-            );
-            assert_ne!(buffer[(next, row)].fg, Color::Yellow);
-            let cell = &buffer[(next + 1, row)];
+            let cell = &buffer[(next, row)];
             assert_eq!(cell.symbol(), label);
             assert_eq!(cell.fg, Color::Black);
             assert_eq!(cell.bg, Color::Yellow);
@@ -1528,7 +1518,7 @@ fn flash_highlights_each_typed_match_and_overlays_labels_after_the_next_letter()
 }
 
 #[test]
-fn flash_labels_preserve_overlapping_matches_and_their_continuations() {
+fn flash_labels_preserve_overlapping_matches_and_keep_continuations_typeable() {
     let mut review = review();
     review.changes = vec![change("aaad.rs")];
     let mut app = App::new(review);
@@ -1547,22 +1537,22 @@ fn flash_labels_preserve_overlapping_matches_and_their_continuations() {
         assert_eq!(buffer[(x, row)].symbol(), "a");
         assert_eq!(buffer[(x, row)].fg, Color::Yellow);
     }
-    assert_eq!(buffer[(6, row)].symbol(), "d");
-    assert_ne!(buffer[(6, row)].fg, Color::Yellow);
-    assert_eq!(buffer[(7, row)].symbol(), label.to_string());
+    assert_eq!(buffer[(6, row)].symbol(), label.to_string());
+    assert_eq!(buffer[(6, row)].bg, Color::Yellow);
+    assert_eq!(buffer[(7, row)].symbol(), ".");
     key(&mut app, KeyCode::Char('D'));
     assert_eq!(app.flash.as_ref().unwrap().query, "aaD");
 }
 
 #[test]
 fn flash_label_offsets_follow_unicode_width_case_folding_and_escaped_names() {
-    for (name, query, start, width, next, label_column) in [
-        ("λa.rs", "λ", 3, 1, "a", 5),
-        ("界a.rs", "界", 3, 2, "a", 6),
-        ("İTESTa.rs", "test", 4, 4, "a", 9),
-        ("q界rest.rs", "q", 3, 1, "界", 6),
-        ("e\u{301}a.rs", "e", 3, 1, "a", 5),
-        ("one\nTESTa.rs", "test", 8, 4, "a", 13),
+    for (name, query, start, width, after_label) in [
+        ("λa.rs", "λ", 3, 1, "."),
+        ("界a.rs", "界", 3, 2, "."),
+        ("İTESTa.rs", "test", 4, 4, "."),
+        ("q界rest.rs", "q", 3, 1, " "),
+        ("e\u{301}a.rs", "e", 3, 1, "."),
+        ("one\nTESTa.rs", "test", 8, 4, "."),
     ] {
         let mut review = review();
         review.changes = vec![change(name)];
@@ -1591,20 +1581,24 @@ fn flash_label_offsets_follow_unicode_width_case_folding_and_escaped_names() {
                 assert_eq!(buffer[(x, row)].fg, Color::Yellow, "{name} at column {x}");
             }
         }
-        assert_eq!(buffer[(start + width, row)].symbol(), next, "{name}");
-        assert_ne!(buffer[(start + width, row)].fg, Color::Yellow, "{name}");
+        let label_column = start + width;
         assert_eq!(
             buffer[(label_column, row)].symbol(),
             label.to_string(),
             "{name}"
         );
         assert_eq!(buffer[(label_column, row)].bg, Color::Yellow, "{name}");
+        assert_eq!(
+            buffer[(label_column + 1, row)].symbol(),
+            after_label,
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn flash_labels_at_name_ends_preserve_file_and_folder_metadata_positions() {
-    for (path, next, metadata) in [("tail.rs", " ", "M"), ("tail.rs/child", "/", "0")] {
+    for (path, metadata) in [("tail.rs", "M"), ("tail.rs/child", "0")] {
         let mut review = review();
         review.changes = vec![change(path)];
         let mut app = App::new(review);
@@ -1618,8 +1612,8 @@ fn flash_labels_at_name_ends_preserve_file_and_folder_metadata_positions() {
             .draw(|frame| ui::draw(frame, &app, &Text::raw("diff")))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(10, row)].symbol(), next);
-        assert_eq!(buffer[(11, row)].symbol(), label.to_string());
+        assert_eq!(buffer[(10, row)].symbol(), label.to_string());
+        assert_eq!(buffer[(11, row)].symbol(), " ");
         assert_eq!(buffer[(12, row)].symbol(), metadata);
     }
 }
@@ -1696,7 +1690,9 @@ fn flash_overlays_stay_inside_the_tree_pane_when_names_are_clipped() {
             assert_eq!(buffer[(x, row)].fg, Color::Yellow);
         }
         if columns.end < pane.right() - 1 {
-            assert_ne!(buffer[(columns.end, row)].fg, Color::Yellow);
+            let label = app.flash.as_ref().unwrap().labels[0].1;
+            assert_eq!(buffer[(columns.end, row)].symbol(), label.to_string());
+            assert_eq!(buffer[(columns.end, row)].bg, Color::Yellow);
         }
     }
 }
@@ -1718,13 +1714,11 @@ fn flash_labels_remain_bright_on_viewed_files() {
     assert_eq!(buffer[(5, row)].symbol(), "✓");
     assert_eq!(buffer[(7, row)].fg, Color::Yellow);
     assert!(!buffer[(7, row)].modifier.contains(Modifier::DIM));
-    assert_eq!(buffer[(8, row)].symbol(), ".");
-    assert_ne!(buffer[(8, row)].fg, Color::Yellow);
-    assert!(buffer[(8, row)].modifier.contains(Modifier::DIM));
-    let cell = &buffer[(9, row)];
+    let cell = &buffer[(8, row)];
     assert_eq!(cell.symbol(), label.to_string());
     assert!(cell.modifier.contains(Modifier::BOLD));
     assert!(!cell.modifier.contains(Modifier::DIM));
+    assert!(buffer[(9, row)].modifier.contains(Modifier::DIM));
     let footer: String = (0..100)
         .map(|x| terminal.backend().buffer()[(x, 23)].symbol())
         .collect();

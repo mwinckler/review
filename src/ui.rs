@@ -792,17 +792,11 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                             prefix_width + Span::raw(display_path(&name[..range.start])).width();
                         let end =
                             prefix_width + Span::raw(display_path(&name[..range.end])).width();
-                        let suffix = Span::raw(display_path(&name[range.end..]));
-                        let gap = suffix
-                            .styled_graphemes(Style::default())
-                            .map(|grapheme| Span::raw(grapheme.symbol).width())
-                            .find(|width| *width > 0)
-                            .unwrap_or(1);
-                        (start..end, end + gap)
+                        start..end
                     })
                     .collect();
                 let y = inner.y + line as u16;
-                for (range, _) in &matches {
+                for range in &matches {
                     let start = range.start.min(flash_width);
                     let end = range.end.min(flash_width);
                     frame.buffer_mut().set_style(
@@ -815,17 +809,13 @@ pub fn draw(frame: &mut Frame, app: &App, diff: &Text<'static>) {
                         label.to_string(),
                         flash_style.fg(Color::Black).bg(Color::Yellow),
                     );
-                    for (_, column) in &matches {
-                        // Keep every match and its following character readable.
-                        if *column < flash_width
-                            && matches
-                                .iter()
-                                .all(|(range, next)| !(range.start..*next).contains(column))
+                    for range in &matches {
+                        let column = range.end;
+                        if column < flash_width
+                            && matches.iter().all(|range| !range.contains(&column))
                         {
-                            frame.render_widget(
-                                &label,
-                                Rect::new(inner.x + *column as u16, y, 1, 1),
-                            );
+                            frame
+                                .render_widget(&label, Rect::new(inner.x + column as u16, y, 1, 1));
                         }
                     }
                 }
