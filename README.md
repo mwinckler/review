@@ -643,9 +643,11 @@ socket. When Review can't identify a window to reuse, `E` uses the same launch
 command as `e`.
 
 Locations follow the reviewed snapshots. Lines shifted by working-copy edits are
-mapped to their current location on disk. Deleted files, replaced lines, and
-old-side-only locations open a read-only snapshot stored under the repository's
-review state directory. Snapshot files retain their filename extension and remain
+mapped to their current location on disk. A deleted line in a file that still
+exists opens the line above the deleted section, or line 1 if the section starts
+at the top. Deleted files, other old-side-only locations, and lines replaced in
+the working copy open a read-only snapshot stored under the repository's review
+state directory. Snapshot files retain their filename extension and remain
 available after review exits.
 
 Hunk adapters recognize Difftastic, `diff`, and Git unified output automatically.

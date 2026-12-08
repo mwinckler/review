@@ -115,16 +115,31 @@ fn resolve_location(
         source.path == change.path,
         "editor location belongs to a different file"
     );
-    let old = source.new_line.is_none() || change.new.kind.is_empty();
-    let content = repo.content(comparison, change, old)?;
-    let line = if old {
+    let mut old = source.new_line.is_none() || change.new.kind.is_empty();
+    let mut content = repo.content(comparison, change, old)?;
+    let mut line = if old {
         source.old_line
     } else {
         source.new_line
     }
-    .unwrap_or(1)
-    .max(1)
-    .min(
+    .unwrap_or(1);
+    if old
+        && change.old.kind == "file"
+        && change.new.kind == "file"
+        && let Some(index) = source.old_line.and_then(|line| line.checked_sub(1))
+    {
+        let new_content = repo.content(comparison, change, false)?;
+        if let Ok(ranges) = changed_line_ranges(change, &content, &new_content)
+            && let Some((_, after)) = ranges.iter().find(|(before, _)| before.contains(&index))
+        {
+            old = false;
+            // The zero-based block start is the one-based line just above it.
+            line = after.start;
+            content = new_content;
+        }
+    }
+    let line = line.clamp(
+        1,
         content
             .split_inclusive(|byte| *byte == b'\n')
             .count()
