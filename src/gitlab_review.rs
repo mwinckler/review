@@ -11,6 +11,7 @@ use crate::{
     comments::{Comment, DiffSide},
     gitlab::{DiffRefs, GitLab, MergeRequest, User},
     gitlab_comments::{Discussion, DiscussionReply},
+    hex,
     state::Review,
     store::{SavedSession, SessionLock, now_millis},
     ui::display_path,
@@ -1118,7 +1119,11 @@ impl DiffLine<'_> {
     }
 
     fn endpoint(&self, path: &str) -> Value {
-        let mut value = json!({"line_code":format!("{:x}_{}_{}", Sha1::digest(path.as_bytes()), self.old_pos, self.new_pos),"type":if self.added { "new" } else { "old" }});
+        let hash = hex::encode(&Sha1::digest(path.as_bytes()));
+        let mut value = json!({
+            "line_code": format!("{hash}_{}_{}", self.old_pos, self.new_pos),
+            "type": if self.added { "new" } else { "old" },
+        });
         self.numbers(&mut value);
         value
     }

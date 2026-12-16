@@ -20,7 +20,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{command, ui};
+use crate::{command, hex, ui};
 
 const UPSTREAM: &str = env!("CARGO_PKG_REPOSITORY");
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -299,7 +299,7 @@ fn install_binary(root: &Path, version: &Version, asset: &ReleaseAsset) -> Resul
         bytes.len() == asset.size,
         "The downloaded Review binary size does not match the release asset."
     );
-    let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+    let digest = format!("sha256:{}", hex::encode(&Sha256::digest(&bytes)));
     ensure!(
         asset
             .digest
