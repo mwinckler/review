@@ -1,8 +1,8 @@
 [package]
 name = "review"
-version = "0.34.5"
+version = "0.35.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.91"
 description = "A keyboard-driven, persistent branch review TUI for Git and Jujutsu"
 license = "MIT"
 repository = "https://github.com/mwinckler/review.git"
@@ -17,7 +17,7 @@ directories = "6"
 # This edtui fork wraps at word boundaries and keeps the cursor in sync.
 edtui = { package = "edtui-tnotes", version = "0.11.7", default-features = false }
 fs2 = "0.4"
-notify = "8.2"
+notify = "9"
 percent-encoding = "2"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 semver = "1"
@@ -35,6 +35,3 @@ url = "2"
 
 [dev-dependencies]
 nix = { version = "0.32", features = ["term", "fs"] }
-
-[registry]
-global-min-publish-age = "7 days"

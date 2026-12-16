@@ -82,8 +82,14 @@ pub fn source_lines(
                 };
                 let mut old = old.start + 1;
                 let mut new = new.start + 1;
-                for row in hunk.rows.start + 1..hunk.rows.end {
-                    let line = text.lines[row].to_string();
+                for (row, line) in text
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .take(hunk.rows.end)
+                    .skip(hunk.rows.start + 1)
+                {
+                    let line = line.to_string();
                     let (old_line, new_line) = match line.as_bytes().first() {
                         Some(b' ') => (Some(old), Some(new)),
                         Some(b'-') => (Some(old), None),
@@ -106,8 +112,13 @@ pub fn source_lines(
         }
         HunkFormat::Difftastic => {
             for hunk in hunks {
-                for row in hunk.rows.start + 1..hunk.rows.end {
-                    let line = &text.lines[row];
+                for (row, line) in text
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .take(hunk.rows.end)
+                    .skip(hunk.rows.start + 1)
+                {
                     let gutters = gutters(line);
                     let mut location = HunkLocation {
                         path: change.path.clone(),

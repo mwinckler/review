@@ -24,7 +24,7 @@ mise install
 mise exec -- cargo install --locked --path .
 ```
 
-If you already have Rust 1.88 or newer, you can run `cargo install --locked --path .`
+If you already have Rust 1.91 or newer, you can run `cargo install --locked --path .`
 directly. Install the runtime tools for the features you use and make their
 executables available on `PATH`:
 
